@@ -70,7 +70,7 @@ export default function GoodreadsIntegration({
 
   const handleSaveRSSFeed = async (userId: string) => {
     if (!rssUrl.trim()) {
-      alert("Please enter an RSS feed URL");
+      alert("Please enter your Goodreads profile URL");
       return;
     }
     setIsSaving(true);
@@ -131,7 +131,7 @@ export default function GoodreadsIntegration({
             {user.goodreadsSources && (
               <div>
                 <p>
-                  RSS Feed configured
+                  Goodreads profile linked (recent books sync nightly)
                   {user.goodreadsSources.lastSyncedAt && (
                     <span>
                       {" "}
@@ -153,7 +153,10 @@ export default function GoodreadsIntegration({
             )}
 
             <div className={styles.formGroup}>
-              <label>Upload CSV</label>
+              <label>
+                Upload CSV export (full history and exact read dates; in
+                Goodreads: My Books → Import &amp; Export → Export Library)
+              </label>
               <input
                 type="file"
                 accept=".csv"
@@ -176,12 +179,12 @@ export default function GoodreadsIntegration({
 
             {!user.goodreadsSources && (
               <div className={styles.formGroup}>
-                <label>RSS Feed URL</label>
+                <label>Goodreads profile URL</label>
                 <input
                   type="text"
                   value={rssUrl}
                   onChange={(e) => setRssUrl(e.target.value)}
-                  placeholder="https://www.goodreads.com/review/list_rss/..."
+                  placeholder="https://www.goodreads.com/user/show/123456-name"
                   className={styles.input}
                 />
                 <button
@@ -189,7 +192,7 @@ export default function GoodreadsIntegration({
                   disabled={isSaving || !rssUrl}
                   className={styles.saveButton}
                 >
-                  Save RSS Feed
+                  Save profile
                 </button>
               </div>
             )}

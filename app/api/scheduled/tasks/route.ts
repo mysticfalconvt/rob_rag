@@ -93,15 +93,22 @@ export async function POST(req: NextRequest) {
     }
 
     // Validate type
-    if (type !== "matrix_reminder") {
+    if (type !== "matrix_reminder" && type !== "health_check") {
       return NextResponse.json(
-        { error: "Invalid type. Must be 'matrix_reminder'" },
+        { error: "Invalid type. Must be 'matrix_reminder' or 'health_check'" },
+        { status: 400 },
+      );
+    }
+
+    if (type === "health_check" && !matrixRoomId) {
+      return NextResponse.json(
+        { error: "Health checks require a 'matrixRoomId' to message" },
         { status: 400 },
       );
     }
 
     // Validate required fields for matrix reminders
-    if (!query || !matrixRoomId) {
+    if (type === "matrix_reminder" && (!query || !matrixRoomId)) {
       return NextResponse.json(
         {
           error: "Matrix reminders require 'query' and 'matrixRoomId' fields",
@@ -132,7 +139,7 @@ export async function POST(req: NextRequest) {
         name,
         schedule,
         enabled,
-        query,
+        query: query || null,
         matrixRoomId,
         nextRun,
       },

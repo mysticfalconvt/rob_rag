@@ -46,8 +46,8 @@ export async function POST(request: NextRequest) {
         // First, sync RSS feeds for all users with configured feeds
         let totalSynced = 0;
         let goodreadsCount = 0;
-        const { indexGoodreadsBooks, parseGoodreadsRSS, importBooksForUser } =
-          await import("@/lib/goodreads");
+        const { indexGoodreadsBooks } = await import("@/lib/goodreads");
+        const { syncGoodreadsUser } = await import("@/lib/goodreadsWidget");
 
         const users = await prisma.goodreadsUser.findMany({
           include: {
@@ -65,30 +65,15 @@ export async function POST(request: NextRequest) {
           if (user.goodreadsSources) {
             const source = user.goodreadsSources;
             try {
-              console.log(`[Goodreads Scan] Syncing RSS feed for ${user.name}`);
-              const response = await fetch(source.rssFeedUrl);
-              if (response.ok) {
-                const rssContent = await response.text();
-                const books = await parseGoodreadsRSS(rssContent);
-                const syncResult = await importBooksForUser(user.id, books);
-                totalSynced += syncResult.created + syncResult.updated;
-                console.log(
-                  `[Goodreads Scan] Synced ${books.length} books for ${user.name} (${syncResult.created} new, ${syncResult.updated} updated)`,
-                );
-
-                // Update last synced time
-                await prisma.goodreadsSource.update({
-                  where: { id: source.id },
-                  data: { lastSyncedAt: new Date() },
-                });
-              } else {
-                console.warn(
-                  `[Goodreads Scan] Failed to fetch RSS feed for ${user.name}: ${response.status}`,
-                );
-              }
+              console.log(`[Goodreads Scan] Syncing Goodreads for ${user.name}`);
+              const syncResult = await syncGoodreadsUser(user.id);
+              totalSynced += syncResult.created + syncResult.updated;
+              console.log(
+                `[Goodreads Scan] Synced ${syncResult.fetched} recent books for ${user.name} (${syncResult.created} new, ${syncResult.updated} updated)`,
+              );
             } catch (error) {
               console.error(
-                `[Goodreads Scan] Error syncing RSS for ${user.name}:`,
+                `[Goodreads Scan] Error syncing Goodreads for ${user.name}:`,
                 error,
               );
             }

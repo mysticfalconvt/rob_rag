@@ -7,6 +7,7 @@ import StatisticsCard from "@/components/StatisticsCard";
 import ReindexCard from "@/components/ReindexCard";
 import ScanCard from "@/components/ScanCard";
 import DataSyncCard from "@/components/DataSyncCard";
+import HealthChecksCard from "@/components/HealthChecksCard";
 import styles from "./page.module.css";
 
 interface GoodreadsUserStatus {
@@ -240,6 +241,7 @@ export default function StatusPage() {
       <h1 className={styles.title}>System Status</h1>
 
       <div className={styles.grid}>
+        <HealthChecksCard />
         <StatusConnections
           status={{
             postgres: status.postgres,

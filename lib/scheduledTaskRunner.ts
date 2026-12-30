@@ -119,6 +119,8 @@ export async function runScheduledTask(
       outcome = await runMatrixReminder(task);
     } else if (task.type === "auto_sync") {
       outcome = await runAutoSync(task);
+    } else if (task.type === "health_check") {
+      outcome = await runHealthCheck(task);
     } else {
       throw new Error(`Unknown task type: ${task.type}`);
     }
@@ -214,6 +216,33 @@ async function runMatrixReminder(task: ScheduledTask): Promise<TaskOutcome> {
       query: task.query,
       type: "query_reminder",
       sourceCount: result.sources.length,
+    },
+  };
+}
+
+/**
+ * App health check: posts to Matrix only when something is broken (set the
+ * task's query to "always" to also get an all-clear message).
+ */
+async function runHealthCheck(task: ScheduledTask): Promise<TaskOutcome> {
+  if (!task.matrixRoomId) throw new Error("Missing matrixRoomId for health check");
+  const { runHealthChecks, formatHealthAlert } = await import("./health");
+  const checks = await runHealthChecks();
+  const problems = checks.filter((c) => c.status !== "ok");
+  const alert = formatHealthAlert(checks);
+  const message =
+    alert ??
+    (task.query?.trim().toLowerCase() === "always"
+      ? `🩺 **App health check**: all ${checks.length} checks passed.`
+      : null);
+  if (message) await sendFormattedMessage(task.matrixRoomId, message);
+  return {
+    response: message ?? `All ${checks.length} checks passed (no message sent)`,
+    metadata: {
+      roomId: task.matrixRoomId,
+      type: "health_check",
+      problems: problems.map((p) => `${p.label}: ${p.message}`),
+      checked: checks.length,
     },
   };
 }
