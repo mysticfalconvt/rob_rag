@@ -125,6 +125,7 @@ export async function runLegacyMigration(
       const { duplicate, document } = await ingestDocument({
         buffer,
         filename: path.basename(item.diskPath),
+        background: true,
         source: item.source,
         sourceRef: item.sourceRef,
         title: item.kind === "custom_ocr" ? item.title : undefined,

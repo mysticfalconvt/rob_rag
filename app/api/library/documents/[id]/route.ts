@@ -214,7 +214,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     await enqueueJob(
       INDEX_JOB,
       { documentId: id },
-      { dedupeKey: `${INDEX_JOB}:${id}` },
+      { dedupeKey: `${INDEX_JOB}:${id}`, interactive: true },
     );
   }
 

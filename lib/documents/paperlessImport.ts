@@ -356,6 +356,7 @@ export async function runPaperlessImport(
         .filter((t): t is string => Boolean(t));
       const { duplicate } = await ingestDocument({
         buffer,
+        background: true,
         filename: d.original_file_name || filename || `paperless-${d.id}`,
         declaredMime: d.mime_type,
         source: "paperless",

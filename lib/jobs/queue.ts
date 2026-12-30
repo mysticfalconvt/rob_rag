@@ -46,7 +46,16 @@ export interface EnqueueOptions {
   dedupeKey?: string;
   runAfter?: Date;
   maxAttempts?: number;
+  /**
+   * Something a person is waiting on (an upload, a re-tag): jump ahead of
+   * bulk imports. Jobs are claimed in runAfter order, so this backdates it.
+   */
+  interactive?: boolean;
+  /** If a queued (not yet running) job has the same key, replace its payload. */
+  replaceQueued?: boolean;
 }
+
+const INTERACTIVE_RUN_AFTER = new Date(0);
 
 export async function enqueueJob(
   type: string,
@@ -60,14 +69,33 @@ export async function enqueueJob(
         status: { in: ["queued", "running"] },
       },
     });
-    if (existing) return existing;
+    if (existing) {
+      if (options.replaceQueued && existing.status === "queued") {
+        return prisma.job.update({
+          where: { id: existing.id },
+          data: {
+            payload,
+            ...(options.interactive ? { runAfter: INTERACTIVE_RUN_AFTER } : {}),
+          },
+        });
+      }
+      if (options.interactive && existing.status === "queued") {
+        return prisma.job.update({
+          where: { id: existing.id },
+          data: { runAfter: INTERACTIVE_RUN_AFTER },
+        });
+      }
+      return existing;
+    }
   }
   return prisma.job.create({
     data: {
       type,
       payload,
       dedupeKey: options.dedupeKey,
-      runAfter: options.runAfter ?? new Date(),
+      runAfter:
+        options.runAfter ??
+        (options.interactive ? INTERACTIVE_RUN_AFTER : new Date()),
       maxAttempts: options.maxAttempts ?? 3,
     },
   });

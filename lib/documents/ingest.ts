@@ -20,6 +20,8 @@ export interface IngestInput {
   uploadedById?: string | null;
   /** Always run vision OCR, ignoring PDF text layers. */
   forceOcr?: boolean;
+  /** Bulk import: queue behind documents people add interactively. */
+  background?: boolean;
   /** Extra fields set at creation (e.g. Paperless notes, ASN, custom fields). */
   extra?: Partial<
     Pick<Prisma.DocumentUncheckedCreateInput, "notes" | "asn" | "customFields">
@@ -111,7 +113,11 @@ export async function ingestDocument(
       hints: input.hints ?? null,
       legacyFilePath: input.legacyFilePath ?? null,
     },
-    { dedupeKey: `${PROCESS_JOB}:${document.id}` },
+    {
+      dedupeKey: `${PROCESS_JOB}:${document.id}`,
+      // Bulk imports wait their turn; things a person just added go first
+      interactive: !input.background,
+    },
   );
   return { document, duplicate: false };
 }
@@ -132,6 +138,10 @@ export async function queueReprocess(
       forceOcr: Boolean(options.forceOcr),
       metadataOnly: Boolean(options.metadataOnly),
     },
-    { dedupeKey: `${PROCESS_JOB}:${documentId}` },
+    {
+      dedupeKey: `${PROCESS_JOB}:${documentId}`,
+      interactive: true,
+      replaceQueued: true,
+    },
   );
 }
