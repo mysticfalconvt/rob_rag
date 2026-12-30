@@ -151,7 +151,7 @@ FIELDS
 - people: who the document is FOR or ABOUT, chosen only from HOUSEHOLD PEOPLE (match names and aliases on the document; mail to the household address with no name -> []). Never invent people.
 - tags: 0-${MAX_TAGS} topics from AVAILABLE TAGS, only when clearly relevant. At most one tag per topic: skip near-synonyms (not both "report card" and "progress report"). Do not use tags to repeat the type, sender, person or year.
 - newTag / newTagDescription: only if an important cross-cutting topic is missing from AVAILABLE TAGS (lowercase, 1-3 words, e.g. "home renovation"). Otherwise null. Rarely needed.
-- summary: 1-3 sentences: what it is, key facts (amounts, dates, account or policy type), and any action needed.
+- summary: 1-3 sentences: what it is, key facts (amounts, dates, account or policy type), and any action needed. Never write out a Social Security number or full account/card number; say "ending 1234" instead.
 - language: ISO code, e.g. "en".
 - amount / currency: the main total, balance or amount due, if any; for tax forms the main income figure (W-2 box 1 wages, 1099 total, 1098 interest paid); else null.
 - dueDate: YYYY-MM-DD only for a payment or action deadline; else null.
@@ -370,7 +370,7 @@ export async function applyExtraction(
   const data: Prisma.DocumentUncheckedUpdateInput = {};
 
   if (!confirmed("title")) {
-    data.title = extraction.title.trim();
+    data.title = maskSensitiveNumbers(extraction.title.trim());
     status.title = "suggested";
   }
   if (!confirmed("documentType")) {
@@ -412,7 +412,7 @@ export async function applyExtraction(
     status.correspondent = "suggested";
   }
   if (!confirmed("summary")) {
-    data.summary = extraction.summary.trim() || null;
+    data.summary = maskSensitiveNumbers(extraction.summary.trim()) || null;
     status.summary = "suggested";
   }
   if (extraction.language) data.language = extraction.language;
@@ -515,4 +515,16 @@ export async function extractAndApplyMetadata(input: {
   const extraction = await runExtraction({ ...input, vocab });
   await applyExtraction(input.documentId, extraction, vocab);
   return extraction;
+}
+
+/**
+ * Summaries and titles are shown in lists, chat answers and Matrix replies:
+ * keep Social Security numbers to their last four digits there (the OCR text
+ * of the document itself is unchanged and stays searchable).
+ */
+export function maskSensitiveNumbers(text: string): string {
+  return text.replace(
+    /\b(?!000|666|9\d\d)\d{3}[- ](?!00)\d{2}[- ](?!0000)(\d{4})\b/g,
+    "XXX-XX-$1",
+  );
 }
