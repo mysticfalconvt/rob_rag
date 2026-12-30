@@ -92,6 +92,35 @@ export default function DocumentDetailPage() {
     return () => clearInterval(timer);
   }, [busy, load]);
   const wasBusy = useRef(false);
+
+  // Full-screen viewer: the browser's fullscreen mode where supported, and a
+  // full-window overlay otherwise (iPhone Safari can't fullscreen an element)
+  const viewerRef = useRef<HTMLDivElement>(null);
+  const [fullScreen, setFullScreen] = useState(false);
+  const openFullScreen = () => {
+    setFullScreen(true);
+    viewerRef.current?.requestFullscreen?.().catch(() => {});
+  };
+  const closeFullScreen = useCallback(() => {
+    setFullScreen(false);
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (!fullScreen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeFullScreen();
+    };
+    // Leaving browser fullscreen (Esc, back gesture) closes the overlay too
+    const onChange = () => {
+      if (!document.fullscreenElement) setFullScreen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("fullscreenchange", onChange);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("fullscreenchange", onChange);
+    };
+  }, [fullScreen, closeFullScreen]);
   useEffect(() => {
     if (wasBusy.current && !busy) {
       load(true);
@@ -470,10 +499,48 @@ export default function DocumentDetailPage() {
             >
               Text
             </button>
+            {viewMode !== "text" && (
+              <span className={styles.viewerActions}>
+                {viewMode === "original" && isPdf && (
+                  <a
+                    className={styles.tab}
+                    href={doc.fileUrl}
+                    target="_blank"
+                    rel="noopener"
+                    title="Open in a new tab"
+                  >
+                    <i className="fas fa-external-link-alt" />
+                    <span className={styles.viewerActionLabel}> Open</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  className={styles.tab}
+                  onClick={openFullScreen}
+                  title="Full screen"
+                >
+                  <i className="fas fa-expand" />
+                  <span className={styles.viewerActionLabel}> Full screen</span>
+                </button>
+              </span>
+            )}
           </div>
 
           {viewMode === "original" && (
-            <div className={styles.viewer}>
+            <div
+              ref={viewerRef}
+              className={`${styles.viewer} ${fullScreen ? styles.viewerFullScreen : ""}`}
+            >
+              {fullScreen && (
+                <button
+                  type="button"
+                  className={styles.fullScreenClose}
+                  onClick={closeFullScreen}
+                  aria-label="Close full screen"
+                >
+                  <i className="fas fa-times" />
+                </button>
+              )}
               {isPdf ? (
                 <iframe src={doc.fileUrl} title={doc.title} />
               ) : (
@@ -483,7 +550,20 @@ export default function DocumentDetailPage() {
             </div>
           )}
           {viewMode === "pages" && (
-            <div className={`${styles.viewer} ${styles.pageImages}`}>
+            <div
+              ref={viewerRef}
+              className={`${styles.viewer} ${styles.pageImages} ${fullScreen ? styles.viewerFullScreen : ""}`}
+            >
+              {fullScreen && (
+                <button
+                  type="button"
+                  className={styles.fullScreenClose}
+                  onClick={closeFullScreen}
+                  aria-label="Close full screen"
+                >
+                  <i className="fas fa-times" />
+                </button>
+              )}
               {doc.pages
                 .filter((p) => p.imageUrl)
                 .map((p) => (
