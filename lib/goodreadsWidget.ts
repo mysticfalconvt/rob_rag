@@ -181,6 +181,7 @@ const normalize = (s: string) =>
 export async function importWidgetBooks(
   userId: string,
   books: WidgetBook[],
+  options: { lastSyncedAt?: Date | null } = {},
 ): Promise<{ created: number; updated: number }> {
   const existingBooks = await prisma.goodreadsBook.findMany({
     where: { userId },
@@ -198,10 +199,6 @@ export async function importWidgetBooks(
       readCount: true,
     },
   });
-  // The sync runs daily, so the first day a book shows up on "read" is when
-  // it was finished (give or take a day). Skip this on a first-ever sync,
-  // where everything on the shelf would look newly finished.
-  const inferDates = existingBooks.length > 0;
   const today = new Date();
   const finishedOn = new Date(
     Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()),
@@ -214,13 +211,33 @@ export async function importWidgetBooks(
     ]),
   );
 
+  const findExisting = (book: WidgetBook) =>
+    byId.get(book.goodreadsBookId ?? `review-${book.reviewId}`) ??
+    byTitle.get(`${normalize(book.title)}|${normalize(book.author)}`);
+
+  // The sync runs daily, so the first day a book shows up on "read" is when
+  // it was finished (give or take a day). That only holds when the previous
+  // sync was recent and just a few books changed: a first-ever sync, or one
+  // catching up after a gap, would date a whole backlog to today.
+  const newlyRead = books.filter((book) => {
+    if (book.shelf !== "read") return false;
+    const existing = findExisting(book);
+    return (
+      !existing?.shelves || !safeJsonArray(existing.shelves).includes("read")
+    );
+  }).length;
+  const lastSync = options.lastSyncedAt?.getTime();
+  const inferDates =
+    existingBooks.length > 0 &&
+    lastSync !== undefined &&
+    today.getTime() - lastSync < MAX_SYNC_GAP_MS &&
+    newlyRead <= MAX_NEWLY_READ_PER_SYNC;
+
   let created = 0;
   let updated = 0;
   for (const book of books) {
     const key = book.goodreadsBookId ?? `review-${book.reviewId}`;
-    const existing =
-      byId.get(key) ??
-      byTitle.get(`${normalize(book.title)}|${normalize(book.author)}`);
+    const existing = findExisting(book);
 
     if (existing) {
       const data: Record<string, unknown> = {};
@@ -312,6 +329,10 @@ export interface GoodreadsSyncResult {
  */
 /** Books created by the widget sync (Goodreads dropped RSS in late Oct 2026). */
 const WIDGET_ERA_START = new Date("2026-10-01T00:00:00Z");
+/** Estimate finish dates only if the previous sync was this recent... */
+const MAX_SYNC_GAP_MS = 3 * 24 * 60 * 60 * 1000;
+/** ...and no more than this many books moved to "read" since then. */
+const MAX_NEWLY_READ_PER_SYNC = 3;
 
 /**
  * Books the widget sync added to "read" before finish dates were estimated:
@@ -330,9 +351,18 @@ export async function backfillInferredReadDates(
     },
     select: { id: true, readDates: true, dateAdded: true, createdAt: true },
   });
+  // Books first seen together in one sync were a catch-up batch (after the
+  // sync had been broken for a while), not finished that day: leave them
+  const batchSize = new Map<number, number>();
+  const minuteOf = (row: { createdAt: Date }) =>
+    Math.floor(row.createdAt.getTime() / 60000);
+  for (const row of rows) {
+    batchSize.set(minuteOf(row), (batchSize.get(minuteOf(row)) ?? 0) + 1);
+  }
   let count = 0;
   for (const row of rows) {
     if (row.readDates && safeJsonArray(row.readDates).length) continue;
+    if ((batchSize.get(minuteOf(row)) ?? 0) > MAX_NEWLY_READ_PER_SYNC) continue;
     const seen = row.dateAdded ?? row.createdAt;
     const day = new Date(
       Date.UTC(seen.getUTCFullYear(), seen.getUTCMonth(), seen.getUTCDate()),
@@ -373,7 +403,9 @@ export async function syncGoodreadsUser(
     console.log(`[Goodreads] Estimated finish dates for ${backfilled} books`);
   }
   const books = await fetchRecentGoodreadsBooks(profileId);
-  const { created, updated } = await importWidgetBooks(userId, books);
+  const { created, updated } = await importWidgetBooks(userId, books, {
+    lastSyncedAt: source.lastSyncedAt,
+  });
   await prisma.goodreadsSource.update({
     where: { id: source.id },
     data: { lastSyncedAt: new Date() },

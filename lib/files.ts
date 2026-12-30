@@ -3,8 +3,6 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import matter from "gray-matter";
 
-const pdf = require("pdf-parse");
-
 export const SYSTEM_EXCLUDED_DIRS = [
   "node_modules", ".git", ".next", "temp_images", ".archive", "Custom_Docs"
 ];
@@ -42,8 +40,15 @@ export async function readFileContent(
 
   if (ext === ".pdf") {
     const dataBuffer = await fs.readFile(filePath);
-    const data = await pdf(dataBuffer);
-    return { content: data.text, metadata: {} };
+    // pdf-parse v2 exposes a class; the v1 `pdf(buffer)` call no longer exists
+    const { PDFParse } = await import("pdf-parse");
+    const parser = new PDFParse({ data: new Uint8Array(dataBuffer) });
+    try {
+      const result = await parser.getText();
+      return { content: result.text, metadata: {} };
+    } finally {
+      await parser.destroy();
+    }
   }
 
   if (ext === ".docx") {
