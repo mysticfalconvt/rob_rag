@@ -1,20 +1,40 @@
 import { DynamicStructuredTool } from "@langchain/core/tools";
 import { z } from "zod";
-import {
-  getMemory,
-  getSkill,
-  listSkills,
-  saveMemory,
-  saveSkill,
-} from "./store";
+import { getMemory, getSkill, listSkills } from "./store";
+
+/**
+ * A memory or skill the agent wants to save. Saved skills and memories are
+ * added to every future conversation, so the agent never writes them itself:
+ * it proposes, and the user confirms on the save card in the web chat.
+ */
+export interface SaveProposal {
+  decision: "memory" | "skill";
+  name: string;
+  description: string;
+  body: string;
+  type?: string;
+  whenToUse?: string;
+}
 
 /**
  * Tools that expose the assistant's skills & memory to the agent loop. Mirrors
- * the DynamicStructuredTool pattern in lib/tools/noteTool.ts. All are always
- * bound (assembled in lib/agent/runAgent.ts step 4).
+ * the DynamicStructuredTool pattern in lib/tools/noteTool.ts (assembled in
+ * lib/agent/runAgent.ts step 4).
+ *
+ * save_skill / save_memory only record a proposal (pushed to
+ * `configurable.saveProposals`); runAgent hands proposals to the web UI, which
+ * shows them for the user to approve. They are not bound at all for Matrix or
+ * scheduled runs (see lib/agent/toolPolicy.ts).
  */
 export function generateAssistantTools(): DynamicStructuredTool[] {
   return [useSkillTool, recallMemoryTool, saveSkillTool, saveMemoryTool];
+}
+
+function pushProposal(toolConfig: unknown, proposal: SaveProposal): boolean {
+  const list = (toolConfig as any)?.configurable?.saveProposals;
+  if (!Array.isArray(list)) return false;
+  list.push(proposal);
+  return true;
 }
 
 const useSkillTool = new DynamicStructuredTool({
@@ -66,7 +86,8 @@ const saveSkillTool = new DynamicStructuredTool({
 a recurring kind of task — so it can be loaded later via use_skill.
 
 Use this when the user asks to "save this as a skill" or "remember how to do this".
-Write clear, self-contained instructions in the body.`,
+Write clear, self-contained instructions in the body. This proposes the skill;
+the user reviews and saves it.`,
   schema: z.object({
     name: z.string().describe("Short, descriptive skill name (e.g. 'Weekly status report')."),
     description: z.string().describe("One-line summary of what the skill does."),
@@ -77,19 +98,16 @@ Write clear, self-contained instructions in the body.`,
       .string()
       .describe("The full instructions for the skill, in markdown."),
   }),
-  func: async ({ name, description, when_to_use, body }) => {
-    try {
-      const skill = await saveSkill({
-        name,
-        description,
-        whenToUse: when_to_use,
-        body,
-      });
-      return `✅ Skill saved: **${skill.name}**. It can now be loaded with use_skill.`;
-    } catch (error) {
-      console.error("[assistant/tools] save_skill error:", error);
-      return `❌ Failed to save skill: ${error instanceof Error ? error.message : "Unknown error"}`;
-    }
+  func: async ({ name, description, when_to_use, body }, toolConfig) => {
+    const proposed = pushProposal(toolConfig, {
+      decision: "skill",
+      name,
+      description,
+      whenToUse: when_to_use,
+      body,
+    });
+    if (!proposed) return "❌ Saving skills isn't available here.";
+    return `Proposed skill "${name}". It is NOT saved yet: the user will see a card to review and save it. Tell the user to confirm it there.`;
   },
 });
 
@@ -99,7 +117,8 @@ const saveMemoryTool = new DynamicStructuredTool({
 
 Use this when the user shares a lasting fact about themselves or their world, or
 says "remember that ...". The memory is injected into future conversations. If you
-omit the body, the last assistant message is used.`,
+omit the body, the last assistant message is used. This proposes the memory; the
+user reviews and saves it.`,
   schema: z.object({
     name: z.string().describe("Short, unique name for the memory (e.g. 'boat')."),
     description: z
@@ -130,8 +149,15 @@ omit the body, the last assistant message is used.`,
       if (!content) {
         return "❌ Cannot save memory: no body provided and no assistant message found.";
       }
-      const memory = await saveMemory({ name, description, type, body: content });
-      return `✅ Memory saved: **${memory.name}**. I'll take it into account going forward.`;
+      const proposed = pushProposal(toolConfig, {
+        decision: "memory",
+        name,
+        description,
+        type: type || "note",
+        body: content,
+      });
+      if (!proposed) return "❌ Saving memories isn't available here.";
+      return `Proposed memory "${name}". It is NOT saved yet: the user will see a card to review and save it. Tell the user to confirm it there.`;
     } catch (error) {
       console.error("[assistant/tools] save_memory error:", error);
       return `❌ Failed to save memory: ${error instanceof Error ? error.message : "Unknown error"}`;

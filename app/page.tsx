@@ -45,6 +45,8 @@ function ChatPageContent() {
     currentConversationId,
     sendMessage,
     cancelRequest,
+    saveProposal,
+    clearSaveProposal,
   } = useChat(conversationId, documentPath);
   const { isSaving, saveConversation, deleteConversation } =
     useConversationActions(currentConversationId);
@@ -62,6 +64,13 @@ function ChatPageContent() {
     type: "success" | "error";
   } | null>(null);
   const [savePrompt, setSavePrompt] = useState<TriageDraft | null>(null);
+
+  // The agent proposed saving a memory/skill: show the same confirm card.
+  useEffect(() => {
+    if (!saveProposal) return;
+    setSavePrompt(saveProposal);
+    clearSaveProposal();
+  }, [saveProposal, clearSaveProposal]);
   const triagedKeyRef = useRef<string | null>(null);
   // Only triage conversations the user actually sent to this session — not old
   // ones they merely opened (which would waste a model call and re-suggest saves).

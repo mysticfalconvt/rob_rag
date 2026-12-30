@@ -14,6 +14,13 @@ export interface SessionData {
   };
   isLoggedIn: boolean;
   csrfToken?: string;
+  /** Pending OAuth flows (see lib/oauthState.ts) */
+  oauthStates?: Partial<
+    Record<
+      "google-calendar" | "gmail",
+      { state: string; userId: string; bound?: string; expiresAt: number }
+    >
+  >;
   /** When Authentik last confirmed who is signed in (ms since epoch) */
   verifiedAt?: number;
 }
@@ -84,10 +91,11 @@ export async function requireAuth(
     throw new Error("Unauthorized");
   }
 
-  // Verify user still exists and is active
+  // Verify user still exists and is active, and take the role from the
+  // database rather than trusting the (possibly stale) cookie.
   const user = await prisma.authUser.findUnique({
     where: { id: session.user.id },
-    select: { id: true, isActive: true },
+    select: { id: true, isActive: true, role: true },
   });
 
   if (!user || !user.isActive) {
@@ -95,6 +103,10 @@ export async function requireAuth(
     session.destroy();
     throw new Error("Unauthorized");
   }
+
+  // In-memory only (not saved): callers see the current role and status.
+  session.user.role = user.role;
+  session.user.isActive = user.isActive;
 
   return session;
 }
@@ -205,5 +217,27 @@ export async function isAdmin(req: NextRequest): Promise<boolean> {
     return true;
   } catch {
     return false;
+  }
+}
+
+/**
+ * Admin gate for route handlers: returns a 401/403 response to send back, or
+ * null when the caller is an active admin.
+ */
+export async function adminOnlyResponse(
+  req: NextRequest,
+): Promise<NextResponse | null> {
+  try {
+    await requireAdmin(req);
+    return null;
+  } catch (error) {
+    const forbidden =
+      error instanceof Error && error.message.startsWith("Forbidden");
+    return NextResponse.json(
+      {
+        error: forbidden ? "Forbidden: Admin access required" : "Unauthorized",
+      },
+      { status: forbidden ? 403 : 401 },
+    );
   }
 }

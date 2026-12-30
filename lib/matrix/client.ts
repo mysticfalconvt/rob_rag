@@ -14,6 +14,7 @@ import {
   RoomMemberEvent,
   type SyncState,
 } from "matrix-js-sdk";
+import { isMatrixSenderAuthorized } from "../agent/identity";
 import prisma from "../prisma";
 
 /**
@@ -180,7 +181,22 @@ class MatrixClientManager {
           member.membership === "invite" &&
           member.userId === this.client?.getUserId()
         ) {
-          console.log(`[Matrix] Received invite to room: ${member.roomId}`);
+          const inviter = event.getSender();
+          console.log(
+            `[Matrix] Received invite to room ${member.roomId} from ${inviter}`,
+          );
+          // Only accept invites from allowed/linked senders
+          if (!inviter || !(await isMatrixSenderAuthorized(inviter))) {
+            console.warn(
+              `[Matrix] Declining invite to ${member.roomId} from unauthorized sender ${inviter}`,
+            );
+            try {
+              await this.client?.leave(member.roomId);
+            } catch (error) {
+              console.error("[Matrix] Failed to decline invite:", error);
+            }
+            return;
+          }
           try {
             await this.client?.joinRoom(member.roomId);
             console.log(`[Matrix] Joined room: ${member.roomId}`);

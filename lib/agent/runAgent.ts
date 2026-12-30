@@ -16,7 +16,7 @@ import { analyzeReferencedSources } from "../sourceAnalysis";
 import { generateToolsForConfiguredPlugins } from "../toolGenerator";
 import { createRagTool } from "../tools/ragTool";
 import { generateUtilityTools } from "../utilityTools";
-import { generateAssistantTools } from "../assistant/tools";
+import { generateAssistantTools, type SaveProposal } from "../assistant/tools";
 import {
   buildMemoryIndex,
   buildSkillsCatalog,
@@ -29,6 +29,7 @@ import {
   ragSourceFilterForCapabilities,
 } from "./capabilities";
 import { runToolLoop } from "./loop";
+import { applyChannelToolPolicy } from "./toolPolicy";
 import {
   createAssistantMessage,
   resolveConversation,
@@ -65,6 +66,7 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
     sourceCount = 35,
     documentPath,
     matrixRoomId,
+    matrixSender,
     webIntent,
     allowedCapabilities,
     onToken,
@@ -147,6 +149,7 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
 
   // 4. Assemble tools (all configured tools are bound; the agent chooses).
   const sourceCollector = new SourceCollector();
+  const saveProposals: SaveProposal[] = [];
   let tools: DynamicStructuredTool[] = [];
 
   // Scope RAG document sources to the user's permitted sources. "none" from the
@@ -200,6 +203,10 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
 
     // Per-user capability gating: drop any tool outside the permitted groups.
     tools = filterToolsByCapabilities(tools, allowedCaps);
+
+    // Channel policy: no memory/skill writes or email changes from Matrix or
+    // scheduled runs; in web chat they need the user's confirmation.
+    tools = applyChannelToolPolicy(tools, channel);
   }
 
   // 5. System prompt (single canonical builder).
@@ -296,10 +303,13 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
       toolConfig: {
         configurable: {
           ...(matrixRoomId ? { matrixRoomId } : {}),
+          ...(matrixSender ? { matrixSender } : {}),
+          channel,
           conversationHistory: messages,
           userId,
           originalQuery: query,
           sourceCollector,
+          saveProposals,
         },
       },
       tracker,
@@ -404,5 +414,10 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
     () => {},
   );
 
-  return { text: finalText, sources, conversationId: convId };
+  return {
+    text: finalText,
+    sources,
+    conversationId: convId,
+    saveProposals: channel === "web" ? saveProposals : [],
+  };
 }
