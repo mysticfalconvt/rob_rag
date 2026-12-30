@@ -303,19 +303,11 @@ export async function indexGoodreadsBooks(
   for (const book of user.goodreadsBooks) {
     const filePath = `goodreads://${userId}/${book.id}`;
 
-    // Check if book needs indexing (incremental mode)
-    if (onlyNew) {
-      const existingFile = await prisma.indexedFile.findUnique({
-        where: { filePath },
-      });
-
-      // Skip if already indexed and book hasn't been updated since last index
-      if (existingFile && existingFile.lastIndexed && book.updatedAt) {
-        if (book.updatedAt <= existingFile.lastIndexed) {
-          skipped++;
-          continue; // Skip this book, already up-to-date
-        }
-      }
+    // Incremental: skip books unchanged since their last embedding.
+    // (lastEmbedded is written with raw SQL so it doesn't bump updatedAt.)
+    if (onlyNew && book.lastEmbedded && book.updatedAt <= book.lastEmbedded) {
+      skipped++;
+      continue;
     }
 
     // Book needs indexing - delete old chunk for THIS book only
@@ -341,27 +333,6 @@ export async function indexGoodreadsBooks(
       }
     }
 
-    // Create or update IndexedFile entry for this book
-    const now = new Date();
-    await prisma.indexedFile.upsert({
-      where: { filePath },
-      update: {
-        chunkCount: 1,
-        lastIndexed: now,
-        lastModified: book.updatedAt || now,
-        status: "indexed",
-      },
-      create: {
-        filePath,
-        fileHash: book.id, // Use book ID as hash
-        chunkCount: 1,
-        lastIndexed: now,
-        lastModified: book.updatedAt || now,
-        status: "indexed",
-        source: "goodreads",
-      },
-    });
-
     // Create DocumentChunk with pgvector embedding using raw SQL
     const { v4: uuidv4 } = await import("uuid");
     const chunkId = uuidv4();
@@ -381,6 +352,9 @@ export async function indexGoodreadsBooks(
         ${book.userRating}, ${book.dateRead?.toISOString()}, ${readDates.join("|")},
         ${book.readCount}, ${shelves.join("|")}, ${1}, NOW(), NOW(), NOW()
       )
+    `;
+    await prisma.$executeRaw`
+      UPDATE "GoodreadsBook" SET "lastEmbedded" = NOW() WHERE id = ${book.id}
     `;
     indexed++;
   }
