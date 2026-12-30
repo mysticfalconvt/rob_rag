@@ -15,6 +15,7 @@ export interface SummaryBook {
   dateRead: Date | null;
   dateReadInferred: boolean;
   readDates: string | null;
+  imageUrl?: string | null;
 }
 
 export interface SummaryRead {
@@ -25,6 +26,7 @@ export interface SummaryRead {
   date: string; // YYYY-MM-DD
   estimated: boolean;
   reread: boolean;
+  imageUrl?: string | null;
 }
 
 const MONTHS = [
@@ -83,6 +85,7 @@ export function readsInRange(
         date,
         estimated: book.dateReadInferred && i === dates.length - 1,
         reread: i > 0,
+        imageUrl: book.imageUrl ?? null,
       });
     });
   }

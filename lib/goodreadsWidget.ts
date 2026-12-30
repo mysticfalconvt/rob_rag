@@ -490,6 +490,189 @@ export async function backfillInferredReadDates(
   return count;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+
+/**
+ * Goodreads lists the "read" shelf newest-first by each book's latest read
+ * date, but the CSV export only carries one date per book (the first read),
+ * and books that arrive in a catch-up batch get none. Given each listed
+ * book's newest stored date (undefined when the book isn't in the library,
+ * null when it has no date), estimate dates that the order proves are
+ * missing: a book listed among newer books than its stored date allows was
+ * read again (or first) between its neighbours.
+ *
+ * The longest run of stored dates that agrees with Goodreads' order is
+ * trusted; a stray date that is too new is ignored rather than trusted. Books
+ * between the same two trusted neighbours are spaced evenly between them.
+ * Returns an estimate (YYYY-MM-DD) or null per position. Exported for tests.
+ */
+export function planReadOrderEstimates(
+  latest: Array<string | null | undefined>,
+  today: string,
+): Array<string | null> {
+  const n = latest.length;
+  // Longest non-increasing subsequence over known dates (n is at most 100)
+  const best = new Array<number>(n).fill(0);
+  const prev = new Array<number>(n).fill(-1);
+  let end = -1;
+  for (let i = 0; i < n; i++) {
+    const di = latest[i];
+    if (!di) continue;
+    best[i] = 1;
+    for (let j = 0; j < i; j++) {
+      const dj = latest[j];
+      if (dj && dj >= di && best[j] + 1 > best[i]) {
+        best[i] = best[j] + 1;
+        prev[i] = j;
+      }
+    }
+    // On a tie, end later: an old stray near the bottom must not win
+    if (end === -1 || best[i] >= best[end]) end = i;
+  }
+  const trusted = new Set<number>();
+  for (let i = end; i !== -1; i = prev[i]) trusted.add(i);
+
+  const result = new Array<string | null>(n).fill(null);
+  let i = 0;
+  while (i < n) {
+    if (trusted.has(i)) {
+      i++;
+      continue;
+    }
+    // A gap between two trusted books: [start, stop)
+    const start = i;
+    while (i < n && !trusted.has(i)) i++;
+    const stop = i;
+    if (stop >= n) break; // nothing older to anchor the estimate
+    const lower = latest[stop] as string;
+    let upper = today;
+    for (let j = start - 1; j >= 0; j--) {
+      if (trusted.has(j)) {
+        upper = latest[j] as string;
+        break;
+      }
+    }
+    if (upper < lower) continue;
+    const missing: number[] = [];
+    for (let j = start; j < stop; j++) {
+      const d = latest[j];
+      if (d === undefined) continue; // not in the library
+      if (d === null || d < lower) missing.push(j);
+    }
+    const hi = Date.parse(upper);
+    const lo = Date.parse(lower);
+    missing.forEach((j, k) => {
+      const at = hi - ((hi - lo) * (k + 1)) / (missing.length + 1);
+      result[j] = isoDay(Math.round(at / DAY_MS) * DAY_MS);
+    });
+  }
+  return result;
+}
+
+/** Title for matching: no series/subtitle, letters and digits only */
+const titleKey = (title: string) => normalize(title.split(/:\s/)[0] ?? title);
+
+/**
+ * Fill in read dates the order of the "read" shelf proves are missing (see
+ * planReadOrderEstimates), and put books Goodreads lists as read back on the
+ * read shelf (the old RSS sync left some on currently-reading). Estimates are
+ * marked like other inferred dates, and a CSV import replaces them.
+ */
+export async function estimateReadDatesFromOrder(
+  userId: string,
+  readShelf: WidgetBook[],
+  options: { today?: Date; dryRun?: boolean } = {},
+): Promise<{ estimated: number; reshelved: number; changes: string[] }> {
+  const today = options.today ?? new Date();
+  const changes: string[] = [];
+  const rows = await prisma.goodreadsBook.findMany({
+    where: { userId },
+    select: {
+      id: true,
+      goodreadsBookId: true,
+      title: true,
+      author: true,
+      shelves: true,
+      dateRead: true,
+      readDates: true,
+      readCount: true,
+    },
+  });
+  const datesOf = (row: (typeof rows)[number]) => {
+    const dates = row.readDates ? safeJsonArray(row.readDates) : [];
+    if (row.dateRead) dates.push(row.dateRead.toISOString());
+    return dates.map((d) => d.slice(0, 10)).sort();
+  };
+  const byId = new Map(rows.map((r) => [r.goodreadsBookId, r]));
+  const byTitle = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const key = `${titleKey(row.title)}|${normalize(row.author)}`;
+    byTitle.set(key, [...(byTitle.get(key) ?? []), row]);
+  }
+
+  const used = new Set<string>();
+  const matches = readShelf.map((book) => {
+    const direct =
+      (book.goodreadsBookId && byId.get(book.goodreadsBookId)) ||
+      byId.get(`review-${book.reviewId}`);
+    // The same book can have two rows (an RSS-era copy and a CSV copy)
+    const twins =
+      byTitle.get(`${titleKey(book.title)}|${normalize(book.author)}`) ?? [];
+    const group = [...new Set([...(direct ? [direct] : []), ...twins])];
+    const target = direct || group[0];
+    if (!target || used.has(target.id)) return null;
+    for (const row of group) used.add(row.id);
+    const newest = group.flatMap(datesOf).sort().at(-1) ?? null;
+    return { target, newest };
+  });
+
+  const plan = planReadOrderEstimates(
+    matches.map((m) => (m ? m.newest : undefined)),
+    isoDay(today.getTime()),
+  );
+
+  let estimated = 0;
+  let reshelved = 0;
+  for (let i = 0; i < matches.length; i++) {
+    const match = matches[i];
+    if (!match) continue;
+    const { target } = match;
+    const data: Record<string, unknown> = {};
+    const shelves = target.shelves ? safeJsonArray(target.shelves) : [];
+    if (!shelves.includes("read")) {
+      data.shelves = JSON.stringify([
+        "read",
+        ...shelves.filter((s) => s !== "currently-reading" && s !== "to-read"),
+      ]);
+      reshelved++;
+    }
+    const estimate = plan[i];
+    if (estimate) {
+      const day = new Date(`${estimate}T00:00:00.000Z`);
+      const dates = target.readDates ? safeJsonArray(target.readDates) : [];
+      if (!dates.length && target.dateRead) {
+        dates.push(target.dateRead.toISOString());
+      }
+      const next = [...new Set([...dates, day.toISOString()])].sort();
+      data.dateRead = day;
+      data.dateReadInferred = true;
+      data.readDates = JSON.stringify(next);
+      data.readCount = Math.max(target.readCount, next.length);
+      estimated++;
+    }
+    if (Object.keys(data).length) {
+      changes.push(
+        `${target.title}: ${estimate ? `read ~${estimate}` : ""}${data.shelves ? " (back on read)" : ""}`,
+      );
+    }
+    if (Object.keys(data).length && !options.dryRun) {
+      await prisma.goodreadsBook.update({ where: { id: target.id }, data });
+    }
+  }
+  return { estimated, reshelved, changes };
+}
+
 export async function syncGoodreadsUser(
   userId: string,
 ): Promise<GoodreadsSyncResult> {
@@ -519,6 +702,24 @@ export async function syncGoodreadsUser(
     where: { id: source.id },
     data: { lastSyncedAt: new Date() },
   });
+  // The read shelf in date order exposes re-reads and catch-up batches that
+  // have no date (one request, up to 100 books)
+  try {
+    const readShelf = await fetchView(profileId, "read", "date_read", {
+      numBooks: 100,
+    });
+    const { estimated, reshelved } = await estimateReadDatesFromOrder(
+      userId,
+      readShelf,
+    );
+    if (estimated || reshelved) {
+      console.log(
+        `[Goodreads] Estimated ${estimated} read dates from shelf order; moved ${reshelved} books back to read`,
+      );
+    }
+  } catch (error) {
+    console.warn("[Goodreads] Read-order date check failed:", error);
+  }
   const indexed = await indexGoodreadsBooks(userId);
   const covers = await backfillGoodreadsCovers(userId, profileId).catch(
     (error) => {
