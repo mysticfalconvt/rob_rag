@@ -246,6 +246,18 @@ export function matchPerson(
   for (const p of people) {
     if ([p.name, ...p.aliases].map(normalizeName).includes(target)) return p;
   }
+  // An alias with the surname: "Kathy Boskind" for Katherine (alias Kathy)
+  const tokens = target.split(" ");
+  if (tokens.length >= 2) {
+    const first = tokens[0];
+    const last = tokens[tokens.length - 1];
+    const matches = people.filter((p) => {
+      const names = [p.name, ...p.aliases].map(normalizeName).filter(Boolean);
+      const surname = normalizeName(p.name).split(" ").pop();
+      return surname === last && names.some((n) => n.split(" ")[0] === first);
+    });
+    if (matches.length === 1) return matches[0];
+  }
   return null;
 }
 
