@@ -56,62 +56,11 @@ export async function POST(
       })
       .join("\n");
 
-    // Get document content
-    let content = "";
-    let summary = file.documentSummary || "";
-
-    if (file.source === "goodreads") {
-      // Extract from goodreads book
-      const bookId = file.filePath.split("/").pop();
-      if (bookId) {
-        const book = await prisma.goodreadsBook.findUnique({
-          where: { id: bookId },
-        });
-        if (book) {
-          // For Goodreads, focus on generating genre/topic tags from:
-          // 1. Shelves (already contain genres)
-          // 2. Review text (if present)
-          // 3. Private notes (if present)
-          const parts = [];
-
-          // Extract shelves as potential genres
-          if (book.shelves) {
-            try {
-              const shelves = JSON.parse(book.shelves);
-              if (shelves.length > 0) {
-                parts.push(`Genres/Shelves: ${shelves.join(", ")}`);
-              }
-            } catch (e) {
-              // Ignore parse errors
-            }
-          }
-
-          // Only include review/notes if they exist (for topic extraction)
-          if (book.reviewText) {
-            parts.push(`Review: ${book.reviewText}`);
-          }
-          if (book.privateNotes) {
-            parts.push(`Notes: ${book.privateNotes}`);
-          }
-
-          // If no content, return error
-          if (parts.length === 0) {
-            return NextResponse.json(
-              { error: "No shelves, review, or notes available to generate tags from" },
-              { status: 400 },
-            );
-          }
-
-          content = `Book: ${book.title} by ${book.author}\n${parts.join("\n")}`;
-        }
-      }
-    } else {
-      // Local file
-      const fs = await import("node:fs/promises");
-      const { readFileContent } = await import("@/lib/files");
-      const result = await readFileContent(file.filePath);
-      content = result.content;
-    }
+    // Get document content. Only local notes and synced files are in this
+    // index now (Goodreads books and library documents are tagged elsewhere).
+    const summary = file.documentSummary || "";
+    const { readFileContent } = await import("@/lib/files");
+    const { content } = await readFileContent(file.filePath);
 
     // Check if content is empty or too short
     if (!content || content.trim().length < 10) {

@@ -14,6 +14,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     .partial()
     .safeParse(await req.json().catch(() => null));
   if (!parsed.success) return jsonError(parsed.error.message);
+  // Only admins decide which account is which person ("me" on every page)
+  if (parsed.data.userId !== undefined && auth.user.role !== "admin") {
+    return jsonError("Only admins can link accounts to people", 403);
+  }
   const { aliases, ...rest } = parsed.data;
   try {
     const person = await prisma.person.update({

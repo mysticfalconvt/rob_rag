@@ -3,11 +3,11 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import styles from "../config/page.module.css";
+import themeStyles from "./scheduled.module.css";
 
 const TASK_TYPE_LABELS: Record<string, string> = {
   matrix_reminder: "📬 Matrix reminder",
   health_check: "🩺 Health check",
-  auto_sync: "🔄 Auto sync (legacy)",
 };
 
 function taskTypeLabel(type: string): string {
@@ -279,7 +279,7 @@ export default function ScheduledPage() {
 
   if (isLoading) {
     return (
-      <div className={styles.container}>
+      <div className={`${styles.container} ${themeStyles.theme}`}>
         <h1>Scheduled Tasks</h1>
         <p>Loading...</p>
       </div>
@@ -287,7 +287,7 @@ export default function ScheduledPage() {
   }
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${themeStyles.theme}`}>
       <h1>Scheduled Tasks & Reminders</h1>
 
       {message && (
@@ -295,10 +295,9 @@ export default function ScheduledPage() {
           style={{
             marginBottom: "20px",
             padding: "12px",
-            background: message.includes("✅") ? "#d4edda" : "#f8d7da",
-            // Light background in both themes, so always dark text
-            color: message.includes("✅") ? "#155724" : "#721c24",
-            border: `1px solid ${message.includes("✅") ? "#c3e6cb" : "#f5c6cb"}`,
+            background: message.includes("✅") ? "var(--sched-ok-bg)" : "var(--sched-err-bg)",
+            color: message.includes("✅") ? "var(--sched-ok-text)" : "var(--sched-err-text)",
+            border: `1px solid ${message.includes("✅") ? "var(--sched-ok-border)" : "var(--sched-err-border)"}`,
             borderRadius: "4px",
           }}
         >
@@ -318,9 +317,9 @@ export default function ScheduledPage() {
                 style={{
                   padding: "12px",
                   marginBottom: "8px",
-                  border: "1px solid #333",
+                  border: "1px solid var(--sched-border)",
                   borderRadius: "6px",
-                  background: "#2a2a2a",
+                  background: "var(--sched-surface)",
                 }}
               >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -328,7 +327,7 @@ export default function ScheduledPage() {
                     <strong style={{ color: "var(--text-color)" }}>{task.name}</strong>
                     <div style={{ fontSize: "0.9em", color: "var(--text-secondary)", marginTop: "4px" }}>
                       {taskTypeLabel(task.type)} • {formatDate(task.nextRun)}{" "}
-                      <span style={{ color: "#3b82f6", fontWeight: 500 }}>({formatTimeUntil(task.nextRun)})</span>
+                      <span style={{ color: "var(--sched-accent)", fontWeight: 500 }}>({formatTimeUntil(task.nextRun)})</span>
                     </div>
                   </div>
                   <button
@@ -465,7 +464,7 @@ export default function ScheduledPage() {
                   <td style={{ padding: "8px", fontSize: "0.9em" }}>
                     {formatDate(task.nextRun)}
                   </td>
-                  <td style={{ padding: "8px", fontSize: "0.9em", color: "#3b82f6", fontWeight: 500 }}>
+                  <td style={{ padding: "8px", fontSize: "0.9em", color: "var(--sched-accent)", fontWeight: 500 }}>
                     {task.enabled ? formatTimeUntil(task.nextRun) : "-"}
                   </td>
                   <td style={{ padding: "8px", textAlign: "right" }}>
@@ -551,9 +550,9 @@ export default function ScheduledPage() {
                 style={{
                   padding: "12px",
                   marginBottom: "8px",
-                  border: "1px solid #333",
+                  border: "1px solid var(--sched-border)",
                   borderRadius: "6px",
-                  background: exec.status === "success" ? "#1a3a2e" : "#3a1a1a",
+                  background: exec.status === "success" ? "var(--sched-ok-bg)" : "var(--sched-err-bg)",
                 }}
               >
                 <div style={{ display: "flex", justifyContent: "space-between" }}>
@@ -568,7 +567,7 @@ export default function ScheduledPage() {
                       <div
                         style={{
                           fontSize: "0.85em",
-                          color: "#f87171",
+                          color: "var(--sched-err-text)",
                           marginTop: "4px",
                           fontFamily: "monospace",
                         }}
@@ -614,7 +613,7 @@ function CreateTaskDialog({
   onClose: () => void;
   onSuccess: () => void;
 }) {
-  // Keep the task's own type when editing (e.g. older "auto_sync" tasks)
+  // Keep the task's own type when editing
   const [type, setType] = useState<string>(task?.type || "matrix_reminder");
   const [name, setName] = useState(task?.name || "");
   const [schedule, setSchedule] = useState(task?.schedule || "0 7 * * *");
@@ -698,15 +697,15 @@ function CreateTaskDialog({
     >
       <div
         style={{
-          background: "#1a1a1a",
+          background: "var(--sched-dialog-bg)",
           padding: "24px",
           borderRadius: "8px",
           maxWidth: "500px",
           width: "90%",
           maxHeight: "90vh",
           overflow: "auto",
-          border: "1px solid #333",
-          boxShadow: "0 4px 20px rgba(0, 0, 0, 0.8)",
+          border: "1px solid var(--sched-border)",
+          boxShadow: "0 4px 20px var(--sched-shadow)",
         }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -728,16 +727,16 @@ function CreateTaskDialog({
               style={{
                 width: "100%",
                 padding: "10px",
-                background: "#2a2a2a",
-                color: "#e0e0e0",
-                border: "1px solid #444",
+                background: "var(--sched-surface)",
+                color: "var(--sched-text)",
+                border: "1px solid var(--sched-border)",
                 borderRadius: "6px",
                 fontSize: "14px",
               }}
             >
               <option value="matrix_reminder">Ask the assistant (posts its answer)</option>
               <option value="health_check">App health check (posts only when something is broken)</option>
-              {!(type in TASK_TYPE_LABELS) || type === "auto_sync" ? (
+              {!(type in TASK_TYPE_LABELS) ? (
                 <option value={type}>{taskTypeLabel(type)}</option>
               ) : null}
             </select>
@@ -760,9 +759,9 @@ function CreateTaskDialog({
               style={{
                 width: "100%",
                 padding: "10px",
-                background: "#2a2a2a",
-                color: "#e0e0e0",
-                border: "1px solid #444",
+                background: "var(--sched-surface)",
+                color: "var(--sched-text)",
+                border: "1px solid var(--sched-border)",
                 borderRadius: "6px",
                 fontSize: "14px",
               }}
@@ -783,9 +782,9 @@ function CreateTaskDialog({
                 width: "100%",
                 padding: "10px",
                 fontFamily: "monospace",
-                background: "#2a2a2a",
-                color: "#e0e0e0",
-                border: "1px solid #444",
+                background: "var(--sched-surface)",
+                color: "var(--sched-text)",
+                border: "1px solid var(--sched-border)",
                 borderRadius: "6px",
                 fontSize: "14px",
               }}
@@ -816,9 +815,9 @@ function CreateTaskDialog({
               style={{
                 width: "100%",
                 padding: "10px",
-                background: "#2a2a2a",
-                color: "#e0e0e0",
-                border: "1px solid #444",
+                background: "var(--sched-surface)",
+                color: "var(--sched-text)",
+                border: "1px solid var(--sched-border)",
                 borderRadius: "6px",
                 fontSize: "14px",
                 fontFamily: "inherit",
@@ -832,9 +831,9 @@ function CreateTaskDialog({
               Matrix Room:
             </label>
             {isLoadingRooms ? (
-              <div style={{ padding: "10px", color: "#999" }}>Loading rooms...</div>
+              <div style={{ padding: "10px", color: "var(--sched-muted)" }}>Loading rooms...</div>
             ) : rooms.length === 0 ? (
-              <div style={{ padding: "10px", color: "#999" }}>
+              <div style={{ padding: "10px", color: "var(--sched-muted)" }}>
                 No Matrix rooms found. Please configure Matrix and join some rooms first.
               </div>
             ) : (
@@ -845,9 +844,9 @@ function CreateTaskDialog({
                 style={{
                   width: "100%",
                   padding: "10px",
-                  background: "#2a2a2a",
-                  color: "#e0e0e0",
-                  border: "1px solid #444",
+                  background: "var(--sched-surface)",
+                  color: "var(--sched-text)",
+                  border: "1px solid var(--sched-border)",
                   borderRadius: "6px",
                   fontSize: "14px",
                 }}
@@ -870,10 +869,10 @@ function CreateTaskDialog({
               style={{
                 marginBottom: "16px",
                 padding: "8px",
-                background: "#7f1d1d",
-                border: "1px solid #991b1b",
+                background: "var(--sched-err-bg)",
+                border: "1px solid var(--sched-err-border)",
                 borderRadius: "4px",
-                color: "#fecaca",
+                color: "var(--sched-err-text)",
               }}
             >
               {error}

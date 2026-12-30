@@ -65,9 +65,7 @@
   color: #ddd;
 }
 
-.uploadButton,
-.scanButton,
-.forceReindexButton {
+.uploadButton {
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -78,9 +76,6 @@
   font-size: 0.875rem;
   font-weight: 500;
   transition: all 0.2s;
-}
-
-.uploadButton {
   background: var(--success-color, #4caf50);
   color: white;
 }
@@ -88,32 +83,4 @@
 .uploadButton:hover {
   background: var(--success-hover, #45a049);
   transform: translateY(-1px);
-}
-
-.scanButton {
-  background: var(--primary-color, #2196f3);
-  color: white;
-}
-
-.scanButton:hover:not(:disabled) {
-  background: var(--primary-hover, #1976d2);
-  transform: translateY(-1px);
-}
-
-.forceReindexButton {
-  background: var(--warning-color, #ff9800);
-  color: white;
-}
-
-.forceReindexButton:hover:not(:disabled) {
-  background: var(--warning-hover, #f57c00);
-  transform: translateY(-1px);
-}
-
-.uploadButton:disabled,
-.scanButton:disabled,
-.forceReindexButton:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-  transform: none;
 }

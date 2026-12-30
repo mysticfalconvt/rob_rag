@@ -117,8 +117,6 @@ export async function runScheduledTask(
     let outcome: TaskOutcome;
     if (task.type === "matrix_reminder") {
       outcome = await runMatrixReminder(task);
-    } else if (task.type === "auto_sync") {
-      outcome = await runAutoSync(task);
     } else if (task.type === "health_check") {
       outcome = await runHealthCheck(task);
     } else {
@@ -244,32 +242,5 @@ async function runHealthCheck(task: ScheduledTask): Promise<TaskOutcome> {
       problems: problems.map((p) => `${p.label}: ${p.message}`),
       checked: checks.length,
     },
-  };
-}
-
-async function runAutoSync(task: ScheduledTask): Promise<TaskOutcome> {
-  if (!task.syncSource) {
-    throw new Error("Missing syncSource for auto-sync task");
-  }
-
-  let syncResult: Record<string, unknown>;
-
-  if (task.syncSource === "paperless") {
-    // Paperless is imported by the daily sync now (Config → Daily sync)
-    syncResult = {
-      status: "skipped",
-      message: "Paperless is imported by the daily sync",
-    };
-  } else if (task.syncSource === "google-calendar") {
-    throw new Error("Google Calendar auto-sync not yet implemented");
-  } else if (task.syncSource === "goodreads") {
-    throw new Error("Goodreads auto-sync not yet implemented");
-  } else {
-    throw new Error(`Unknown sync source: ${task.syncSource}`);
-  }
-
-  return {
-    response: `Sync completed: ${JSON.stringify(syncResult)}`,
-    metadata: syncResult,
   };
 }

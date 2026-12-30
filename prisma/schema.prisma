@@ -223,10 +223,13 @@ model GoodreadsUser {
   id               String           @id @default(uuid())
   name             String
   email            String?          @unique
+  /// Household person whose shelves these are (lets the Books page open on "me")
+  personId         String?          @unique
   createdAt        DateTime         @default(now())
   updatedAt        DateTime         @updatedAt
   goodreadsBooks   GoodreadsBook[]
   goodreadsSources GoodreadsSource?
+  person           Person?          @relation(fields: [personId], references: [id], onDelete: SetNull)
 
   @@index([email])
 }
@@ -624,6 +627,7 @@ model Person {
   updatedAt    DateTime         @updatedAt
   user         AuthUser?        @relation(fields: [userId], references: [id], onDelete: SetNull)
   documents    DocumentPerson[]
+  goodreadsUser GoodreadsUser?
 }
 
 model DocumentPerson {

@@ -29,7 +29,8 @@ const parseDates = (value: string | null): string[] => {
 
 /**
  * GET /api/books — Goodreads books for the Books page.
- * Query: user, shelf, q, minRating, year (read year), sort=read|added|rating|title,
+ * Query: user, id (one book), shelf, q, minRating, year (read year),
+ * sort=read|added|rating|title,
  * order=asc|desc, page, limit
  */
 export async function GET(req: NextRequest) {
@@ -58,6 +59,8 @@ export async function GET(req: NextRequest) {
     });
   }
   if (minRating) and.push({ userRating: { gte: minRating } });
+  const id = p.get("id");
+  if (id) and.push({ id });
   if (year) {
     and.push({
       dateRead: {

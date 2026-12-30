@@ -57,6 +57,7 @@ interface User {
   id: string;
   name: string;
   email: string | null;
+  personId?: string | null;
   goodreadsSources: {
     id: string;
     rssFeedUrl: string;
@@ -453,12 +454,12 @@ export default function ConfigPage() {
     }
   };
 
-  const handleSaveRSSFeed = async (userId: string, rssUrl: string) => {
+  const handleSaveProfileUrl = async (userId: string, profileUrl: string) => {
     try {
       const res = await fetch("/api/goodreads/rss", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId, rssFeedUrl: rssUrl }),
+        body: JSON.stringify({ userId, rssFeedUrl: profileUrl }),
       });
 
       if (res.ok) {
@@ -474,7 +475,7 @@ export default function ConfigPage() {
     }
   };
 
-  const handleSyncRSS = async (userId: string) => {
+  const handleSyncGoodreads = async (userId: string) => {
     try {
       const res = await fetch("/api/goodreads/sync", {
         method: "POST",
@@ -900,8 +901,8 @@ export default function ConfigPage() {
                   isLoadingUsers={isLoadingUsers}
                   onAddUser={handleAddUser}
                   onUploadCSV={handleUploadCSV}
-                  onSaveRSSFeed={handleSaveRSSFeed}
-                  onSyncRSS={handleSyncRSS}
+                  onSaveProfileUrl={handleSaveProfileUrl}
+                  onSync={handleSyncGoodreads}
                 />
               </div>
             </>

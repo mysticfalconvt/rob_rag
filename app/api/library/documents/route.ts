@@ -18,7 +18,8 @@ const MAX_FILE_BYTES = 100 * 1024 * 1024;
 /**
  * GET /api/library/documents
  * Query: q, type, correspondent, person, tag (ids), from, to (YYYY-MM-DD),
- * status, review=1, sort=date|imported|title, order=asc|desc, page, limit
+ * status, review=1, mine=1 (for the signed-in user's household person),
+ * sort=date|imported|title, order=asc|desc, page, limit
  */
 export async function GET(req: NextRequest) {
   const auth = await authOrResponse(req);
@@ -49,6 +50,9 @@ export async function GET(req: NextRequest) {
   }
   if (p.get("person")) {
     and.push({ people: { some: { personId: p.get("person") as string } } });
+  }
+  if (p.get("mine") === "1") {
+    and.push({ people: { some: { person: { userId: auth.user.id } } } });
   }
   for (const tagId of p.getAll("tag")) {
     and.push({ tags: { some: { tagId } } });

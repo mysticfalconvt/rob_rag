@@ -16,6 +16,8 @@ export interface SessionData {
   csrfToken?: string;
   /** When Authentik last confirmed who is signed in (ms since epoch) */
   verifiedAt?: number;
+  /** Household person auto-linking already tried this session (lib/people.ts) */
+  peopleLinkChecked?: boolean;
 }
 
 /**

@@ -29,6 +29,9 @@ export async function GET(req: NextRequest) {
         status: tag.status,
         color: tag.color,
         documentCount: tag._count.documentTags + tag._count.documentAssignments,
+        // Library documents and old Notes & files index entries, separately
+        libraryCount: tag._count.documentAssignments,
+        fileCount: tag._count.documentTags,
         createdAt: tag.createdAt,
         updatedAt: tag.updatedAt,
       })),

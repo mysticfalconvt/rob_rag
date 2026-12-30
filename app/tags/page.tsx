@@ -12,8 +12,21 @@ interface Tag {
   /** Guidance for the auto-tagger: what belongs under this tag */
   description?: string | null;
   documentCount: number;
+  /** Library documents with this tag */
+  libraryCount?: number;
+  /** Entries in the old Notes & files index with this tag */
+  fileCount?: number;
   createdAt: string;
   updatedAt: string;
+}
+
+/** "3 documents · 1 file": library documents first, old file index separately. */
+function tagUsage(tag: Tag): string {
+  const docs = tag.libraryCount ?? tag.documentCount;
+  const files = tag.fileCount ?? 0;
+  const parts = [`${docs} ${docs === 1 ? "document" : "documents"}`];
+  if (files > 0) parts.push(`${files} ${files === 1 ? "file" : "files"}`);
+  return parts.join(" · ");
 }
 
 export default function TagsPage() {
@@ -153,7 +166,7 @@ export default function TagsPage() {
     if (
       !confirm(
         `Merge "${mergingTag.name}" into "${targetTag.name}"?\n\n` +
-          `All ${mergingTag.documentCount} documents tagged with "${mergingTag.name}" will be retagged to "${targetTag.name}".\n` +
+          `Everything tagged with "${mergingTag.name}" will be retagged to "${targetTag.name}".\n` +
           `The tag "${mergingTag.name}" will be deleted.\n\n` +
           `This action cannot be undone.`
       )
@@ -319,7 +332,7 @@ export default function TagsPage() {
           <div className={styles.modalContent}>
             <h2>Merge Tag</h2>
             <p className={styles.modalSubtitle}>
-              Merging: <strong>{mergingTag.name}</strong> ({mergingTag.documentCount} documents)
+              Merging: <strong>{mergingTag.name}</strong> ({tagUsage(mergingTag)})
             </p>
             <p className={styles.modalDescription}>
               Select the tag to merge into. All documents tagged with "{mergingTag.name}" will be retagged, and "{mergingTag.name}" will be deleted.
@@ -335,7 +348,7 @@ export default function TagsPage() {
                 .sort((a, b) => a.name.localeCompare(b.name))
                 .map((tag) => (
                   <option key={tag.id} value={tag.id}>
-                    {tag.name} ({tag.documentCount} documents) {tag.status === "pending" ? "- Pending" : ""}
+                    {tag.name} ({tagUsage(tag)}) {tag.status === "pending" ? "- Pending" : ""}
                   </option>
                 ))}
             </select>
@@ -376,7 +389,7 @@ export default function TagsPage() {
                 )}
                 <div className={styles.tagMeta}>
                   <span className={styles.docCount}>
-                    {tag.documentCount} {tag.documentCount === 1 ? "document" : "documents"}
+                    {tagUsage(tag)}
                   </span>
                   <span className={styles.date}>
                     Created {new Date(tag.createdAt).toLocaleDateString()}

@@ -31,6 +31,7 @@ const FileTableRow = React.forwardRef<HTMLTableRowElement, FileTableRowProps>(
     ref,
   ) {
     const isUploaded = file.source === "uploaded";
+    const isNote = file.source === "user_note";
     const displayName = file.filePath.split("/").pop();
 
     return (
@@ -41,7 +42,7 @@ const FileTableRow = React.forwardRef<HTMLTableRowElement, FileTableRowProps>(
               isUploaded ? styles.uploaded : styles.synced
             }`}
           >
-            {isUploaded ? "📤 Uploaded" : "🔄 Synced"}
+            {isUploaded ? "📤 Uploaded" : isNote ? "📝 Note" : "🔄 Synced"}
           </span>
         </td>
         <td className={styles.pathCell}>

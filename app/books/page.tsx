@@ -1,7 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import ReadingStats from "@/components/books/ReadingStats";
 import { fetchJson, formatDate } from "@/components/documents/types";
+import { useAuth } from "@/hooks/useAuth";
 import docStyles from "../documents/documents.module.css";
 import styles from "./books.module.css";
 
@@ -216,8 +218,18 @@ function BookDialog({ book, onClose }: { book: Book; onClose: () => void }) {
   );
 }
 
+interface MeResponse {
+  goodreadsUser: { id: string; name: string } | null;
+}
+
 export default function BooksPage() {
+  const { isAdmin } = useAuth();
   const [user, setUser] = useState("");
+  /** The signed-in person's own Goodreads profile, when linked */
+  const [myReaderId, setMyReaderId] = useState<string | null>(null);
+  /** Initial reader chosen (from ?user= or the signed-in person) */
+  const [ready, setReady] = useState(false);
+  const [view, setView] = useState<"books" | "stats">("books");
   const [shelf, setShelf] = useState("read");
   const [q, setQ] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
@@ -228,6 +240,69 @@ export default function BooksPage() {
   const [data, setData] = useState<BooksResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Book | null>(null);
+
+  // Open on the signed-in person's own shelves; ?user= (or "all"), ?view=stats
+  // and ?book=<id> (chat citations) override
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const fromUrl = params.get("user");
+    if (params.get("view") === "stats") setView("stats");
+    const bookId = params.get("book");
+    if (bookId) {
+      fetchJson<BooksResponse>(
+        `/api/books?id=${encodeURIComponent(bookId)}&limit=1`,
+      )
+        .then((r) => r.books[0] && setSelected(r.books[0]))
+        .catch(() => {});
+    }
+    fetchJson<MeResponse>("/api/me")
+      .then((me) => {
+        const mine = me.goodreadsUser?.id ?? null;
+        setMyReaderId(mine);
+        if (fromUrl === null && mine) setUser(mine);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (fromUrl && fromUrl !== "all") setUser(fromUrl);
+        setReady(true);
+      });
+  }, []);
+
+  const chooseUser = (id: string) => {
+    setUser(id);
+    const params = new URLSearchParams(window.location.search);
+    params.delete("book");
+    // "Everyone" is saved explicitly so it isn't replaced by "me" on reload
+    params.set("user", id || "all");
+    if (view === "stats") params.set("view", "stats");
+    else params.delete("view");
+    window.history.replaceState(null, "", `/books?${params.toString()}`);
+  };
+
+  const chooseView = (next: "books" | "stats") => {
+    setView(next);
+    const params = new URLSearchParams(window.location.search);
+    if (next === "stats") params.set("view", "stats");
+    else params.delete("view");
+    const qs = params.toString();
+    window.history.replaceState(null, "", qs ? `/books?${qs}` : "/books");
+  };
+
+  const openBook = useCallback((id: string) => {
+    fetchJson<BooksResponse>(`/api/books?id=${encodeURIComponent(id)}&limit=1`)
+      .then((r) => r.books[0] && setSelected(r.books[0]))
+      .catch(() => {});
+  }, []);
+
+  const closeBook = useCallback(() => {
+    setSelected(null);
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("book")) {
+      params.delete("book");
+      const qs = params.toString();
+      window.history.replaceState(null, "", qs ? `/books?${qs}` : "/books");
+    }
+  }, []);
 
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQ(q), 300);
@@ -254,13 +329,14 @@ export default function BooksPage() {
   }, [user, shelf, debouncedQ, minRating, year, sort, page]);
 
   const load = useCallback(async () => {
+    if (!ready) return;
     try {
       setData(await fetchJson<BooksResponse>(`/api/books?${query}`));
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load books");
     }
-  }, [query]);
+  }, [query, ready]);
 
   useEffect(() => {
     load();
@@ -280,13 +356,15 @@ export default function BooksPage() {
     <div className={docStyles.page}>
       <div className={docStyles.header}>
         <h1>Books</h1>
-        <a
-          href="/config?tab=integrations"
-          className={docStyles.button}
-          title="Goodreads sync and CSV import"
-        >
-          <i className="fas fa-sync" /> Goodreads settings
-        </a>
+        {isAdmin && (
+          <a
+            href="/config?tab=integrations"
+            className={docStyles.button}
+            title="Goodreads sync and CSV import"
+          >
+            <i className="fas fa-sync" /> Goodreads settings
+          </a>
+        )}
       </div>
 
       {facets && (
@@ -314,7 +392,8 @@ export default function BooksPage() {
         <button
           type="button"
           className={`${docStyles.tagOption} ${user === "" ? docStyles.tagOptionOn : ""}`}
-          onClick={() => setUser("")}
+          aria-pressed={user === ""}
+          onClick={() => chooseUser("")}
         >
           Everyone
         </button>
@@ -323,160 +402,199 @@ export default function BooksPage() {
             type="button"
             key={u.id}
             className={`${docStyles.tagOption} ${user === u.id ? docStyles.tagOptionOn : ""}`}
-            onClick={() => setUser(u.id)}
+            aria-pressed={user === u.id}
+            onClick={() => chooseUser(u.id)}
           >
-            <i className="fas fa-user" /> {u.name.split(" ")[0]}{" "}
+            <i className="fas fa-user" /> {u.name.split(" ")[0]}
+            {u.id === myReaderId ? " (you)" : ""}{" "}
             <span className={docStyles.muted}>{u.count}</span>
           </button>
         ))}
       </div>
 
-      <div className={docStyles.tabs}>
-        {MAIN_SHELVES.map((s) => (
-          <button
-            type="button"
-            key={s}
-            className={`${docStyles.tab} ${shelf === s ? docStyles.tabActive : ""}`}
-            onClick={() => setShelf(s)}
-          >
-            {shelfLabel(s)}{" "}
-            <span className={docStyles.muted}>{shelfCount(s)}</span>
-          </button>
-        ))}
+      <div className={docStyles.tabs} role="tablist" aria-label="Books view">
         <button
           type="button"
-          className={`${docStyles.tab} ${shelf === "" ? docStyles.tabActive : ""}`}
-          onClick={() => setShelf("")}
+          role="tab"
+          aria-selected={view === "books"}
+          className={`${docStyles.tab} ${view === "books" ? docStyles.tabActive : ""}`}
+          onClick={() => chooseView("books")}
         >
-          All
+          <i className="fas fa-book" /> Shelves
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === "stats"}
+          className={`${docStyles.tab} ${view === "stats" ? docStyles.tabActive : ""}`}
+          onClick={() => chooseView("stats")}
+        >
+          <i className="fas fa-chart-bar" /> Stats
         </button>
       </div>
 
-      <div className={docStyles.filters}>
-        <input
-          className={`${docStyles.input} ${docStyles.search}`}
-          placeholder="Search title, author, review…"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-        />
-        {otherShelves.length > 0 && (
-          <select
-            className={docStyles.select}
-            value={MAIN_SHELVES.includes(shelf) || shelf === "" ? "" : shelf}
-            onChange={(e) => setShelf(e.target.value || "read")}
-          >
-            <option value="">Other shelves…</option>
-            {otherShelves.map((s) => (
-              <option key={s.name} value={s.name}>
-                {shelfLabel(s.name)} ({s.count})
-              </option>
-            ))}
-          </select>
-        )}
-        <select
-          className={docStyles.select}
-          value={year}
-          onChange={(e) => setYear(e.target.value)}
-        >
-          <option value="">Any year read</option>
-          {facets?.years.map((y) => (
-            <option key={y.year} value={y.year}>
-              {y.year} ({y.count})
-            </option>
-          ))}
-        </select>
-        <select
-          className={docStyles.select}
-          value={minRating}
-          onChange={(e) => setMinRating(e.target.value)}
-        >
-          <option value="">Any rating</option>
-          <option value="5">★★★★★</option>
-          <option value="4">★★★★ and up</option>
-          <option value="3">★★★ and up</option>
-        </select>
-        <select
-          className={docStyles.select}
-          value={sort}
-          onChange={(e) => setSort(e.target.value)}
-        >
-          <option value="read">Recently read</option>
-          <option value="added">Recently added</option>
-          <option value="rating">Highest rated</option>
-          <option value="title">Title A–Z</option>
-        </select>
-      </div>
-
-      {error && (
-        <div className={`${docStyles.banner} ${docStyles.bannerError}`}>
-          {error}
-        </div>
-      )}
-
-      {!data ? (
-        <div className={docStyles.empty}>
-          <i className="fas fa-spinner fa-spin" /> Loading…
-        </div>
-      ) : data.books.length === 0 ? (
-        <div className={docStyles.empty}>No books match.</div>
+      {view === "stats" ? (
+        ready && (
+          <ReadingStats
+            userId={user}
+            readerName={
+              user
+                ? (facets?.users.find((u) => u.id === user)?.name ?? null)
+                : "everyone"
+            }
+            onOpenBook={openBook}
+          />
+        )
       ) : (
-        <div className={styles.grid}>
-          {data.books.map((b) => (
+        <>
+          <div className={docStyles.tabs}>
+            {MAIN_SHELVES.map((s) => (
+              <button
+                type="button"
+                key={s}
+                className={`${docStyles.tab} ${shelf === s ? docStyles.tabActive : ""}`}
+                onClick={() => setShelf(s)}
+              >
+                {shelfLabel(s)}{" "}
+                <span className={docStyles.muted}>{shelfCount(s)}</span>
+              </button>
+            ))}
             <button
               type="button"
-              key={b.id}
-              className={styles.book}
-              onClick={() => setSelected(b)}
+              className={`${docStyles.tab} ${shelf === "" ? docStyles.tabActive : ""}`}
+              onClick={() => setShelf("")}
             >
-              <Cover book={b} />
-              <div className={styles.body}>
-                <div className={styles.title}>{b.title}</div>
-                <div className={docStyles.muted}>{b.author}</div>
-                <Stars rating={b.userRating} />
-                <div className={docStyles.muted}>
-                  {[
-                    user ? null : b.user.name.split(" ")[0],
-                    b.dateRead
-                      ? `${b.dateReadInferred ? "~" : ""}${formatDate(b.dateRead)}`
-                      : null,
-                    b.readCount > 1 ? `×${b.readCount}` : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </div>
-              </div>
+              All
             </button>
-          ))}
-        </div>
+          </div>
+
+          <div className={docStyles.filters}>
+            <input
+              className={`${docStyles.input} ${docStyles.search}`}
+              placeholder="Search title, author, review…"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+            />
+            {otherShelves.length > 0 && (
+              <select
+                className={docStyles.select}
+                value={
+                  MAIN_SHELVES.includes(shelf) || shelf === "" ? "" : shelf
+                }
+                onChange={(e) => setShelf(e.target.value || "read")}
+              >
+                <option value="">Other shelves…</option>
+                {otherShelves.map((s) => (
+                  <option key={s.name} value={s.name}>
+                    {shelfLabel(s.name)} ({s.count})
+                  </option>
+                ))}
+              </select>
+            )}
+            <select
+              className={docStyles.select}
+              value={year}
+              onChange={(e) => setYear(e.target.value)}
+            >
+              <option value="">Any year read</option>
+              {facets?.years.map((y) => (
+                <option key={y.year} value={y.year}>
+                  {y.year} ({y.count})
+                </option>
+              ))}
+            </select>
+            <select
+              className={docStyles.select}
+              value={minRating}
+              onChange={(e) => setMinRating(e.target.value)}
+            >
+              <option value="">Any rating</option>
+              <option value="5">★★★★★</option>
+              <option value="4">★★★★ and up</option>
+              <option value="3">★★★ and up</option>
+            </select>
+            <select
+              className={docStyles.select}
+              value={sort}
+              onChange={(e) => setSort(e.target.value)}
+            >
+              <option value="read">Recently read</option>
+              <option value="added">Recently added</option>
+              <option value="rating">Highest rated</option>
+              <option value="title">Title A–Z</option>
+            </select>
+          </div>
+
+          {error && (
+            <div className={`${docStyles.banner} ${docStyles.bannerError}`}>
+              {error}
+            </div>
+          )}
+
+          {!data ? (
+            <div className={docStyles.empty}>
+              <i className="fas fa-spinner fa-spin" /> Loading…
+            </div>
+          ) : data.books.length === 0 ? (
+            <div className={docStyles.empty}>No books match.</div>
+          ) : (
+            <div className={styles.grid}>
+              {data.books.map((b) => (
+                <button
+                  type="button"
+                  key={b.id}
+                  className={styles.book}
+                  onClick={() => setSelected(b)}
+                >
+                  <Cover book={b} />
+                  <div className={styles.body}>
+                    <div className={styles.title}>{b.title}</div>
+                    <div className={docStyles.muted}>{b.author}</div>
+                    <Stars rating={b.userRating} />
+                    <div className={docStyles.muted}>
+                      {[
+                        user ? null : b.user.name.split(" ")[0],
+                        b.dateRead
+                          ? `${b.dateReadInferred ? "~" : ""}${formatDate(b.dateRead)}`
+                          : null,
+                        b.readCount > 1 ? `×${b.readCount}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {data && totalPages > 1 && (
+            <div className={docStyles.pager}>
+              <button
+                type="button"
+                className={docStyles.button}
+                disabled={page <= 1}
+                onClick={() => setPage((p) => p - 1)}
+              >
+                <i className="fas fa-chevron-left" /> Prev
+              </button>
+              <span className={docStyles.muted}>
+                Page {page} of {totalPages} · {data.total} books
+              </span>
+              <button
+                type="button"
+                className={docStyles.button}
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                Next <i className="fas fa-chevron-right" />
+              </button>
+            </div>
+          )}
+        </>
       )}
 
-      {data && totalPages > 1 && (
-        <div className={docStyles.pager}>
-          <button
-            type="button"
-            className={docStyles.button}
-            disabled={page <= 1}
-            onClick={() => setPage((p) => p - 1)}
-          >
-            <i className="fas fa-chevron-left" /> Prev
-          </button>
-          <span className={docStyles.muted}>
-            Page {page} of {totalPages} · {data.total} books
-          </span>
-          <button
-            type="button"
-            className={docStyles.button}
-            disabled={page >= totalPages}
-            onClick={() => setPage((p) => p + 1)}
-          >
-            Next <i className="fas fa-chevron-right" />
-          </button>
-        </div>
-      )}
-
-      {selected && (
-        <BookDialog book={selected} onClose={() => setSelected(null)} />
-      )}
+      {selected && <BookDialog book={selected} onClose={closeBook} />}
     </div>
   );
 }

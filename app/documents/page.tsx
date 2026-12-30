@@ -197,6 +197,10 @@ export default function DocumentsPage() {
   const [type, setType] = useState("");
   const [correspondent, setCorrespondent] = useState("");
   const [person, setPerson] = useState("");
+  const [mine, setMine] = useState(false);
+  const [me, setMe] = useState<{ person: { name: string } | null } | null>(
+    null,
+  );
   const [tag, setTag] = useState("");
   const [sort, setSort] = useState("date");
   const [page, setPage] = useState(1);
@@ -216,6 +220,10 @@ export default function DocumentsPage() {
     if (p.get("tag")) setTag(p.get("tag") as string);
     if (p.get("q")) setQ(p.get("q") as string);
     if (p.get("review") === "1") setView("review");
+    if (p.get("mine") === "1") setMine(true);
+    fetchJson<{ person: { name: string } | null }>("/api/me")
+      .then(setMe)
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -227,7 +235,7 @@ export default function DocumentsPage() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset on filter change
   useEffect(() => {
     setPage(1);
-  }, [view, debouncedQ, type, correspondent, person, tag, sort]);
+  }, [view, debouncedQ, type, correspondent, person, mine, tag, sort]);
 
   const query = useMemo(() => {
     const p = new URLSearchParams();
@@ -235,6 +243,7 @@ export default function DocumentsPage() {
     if (type) p.set("type", type);
     if (correspondent) p.set("correspondent", correspondent);
     if (person) p.set("person", person);
+    if (mine) p.set("mine", "1");
     if (tag) p.append("tag", tag);
     if (view === "review") {
       p.set("review", "1");
@@ -245,14 +254,14 @@ export default function DocumentsPage() {
     p.set("page", String(page));
     p.set("limit", String(PAGE_SIZE));
     return p.toString();
-  }, [debouncedQ, type, correspondent, person, tag, view, sort, page]);
+  }, [debouncedQ, type, correspondent, person, mine, tag, view, sort, page]);
 
   const load = useCallback(async () => {
     try {
       const [list, review] = await Promise.all([
         fetchJson<ListResponse>(`/api/library/documents?${query}`),
         fetchJson<ListResponse>(
-          "/api/library/documents?review=1&status=ready&limit=1",
+          `/api/library/documents?review=1&status=ready&limit=1${mine ? "&mine=1" : ""}`,
         ),
       ]);
       setData(list);
@@ -263,7 +272,7 @@ export default function DocumentsPage() {
     } finally {
       setLoading(false);
     }
-  }, [query]);
+  }, [query, mine]);
 
   const loadVocab = useCallback(() => {
     fetchJson<Vocabulary>("/api/library/vocabulary")
@@ -297,7 +306,10 @@ export default function DocumentsPage() {
   }, [anyBusy, loadVocab]);
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
-  const hasFilters = Boolean(q || type || correspondent || person || tag);
+  const hasFilters = Boolean(
+    q || type || correspondent || person || mine || tag,
+  );
+  const noPerson = me !== null && !me.person;
 
   return (
     <div className={styles.page}>
@@ -336,6 +348,19 @@ export default function DocumentsPage() {
       </div>
 
       <div className={styles.filters}>
+        <button
+          type="button"
+          className={`${styles.tagOption} ${mine ? styles.tagOptionOn : ""}`}
+          aria-pressed={mine}
+          onClick={() => setMine((m) => !m)}
+          title={
+            noPerson
+              ? "Your account isn't linked to a household person yet (an admin can link it under Users or Documents → Manage)"
+              : `Documents for ${me?.person?.name ?? "you"}`
+          }
+        >
+          <i className="fas fa-user" /> Mine
+        </button>
         <input
           className={`${styles.input} ${styles.search}`}
           placeholder="Search title, text, sender…"
@@ -414,6 +439,7 @@ export default function DocumentsPage() {
               setType("");
               setCorrespondent("");
               setPerson("");
+              setMine(false);
               setTag("");
             }}
           >
@@ -432,11 +458,15 @@ export default function DocumentsPage() {
         </div>
       ) : data && data.documents.length === 0 ? (
         <div className={styles.empty}>
-          {view === "review"
-            ? "Nothing to review. Nice."
-            : hasFilters
-              ? "No documents match these filters."
-              : "No documents yet. Upload something or take a photo to get started."}
+          {mine && noPerson
+            ? "Your account isn't linked to a household person yet, so nothing is marked as yours. An admin can link it under Users or Documents → Manage."
+            : view === "review"
+              ? mine
+                ? "Nothing of yours to review. Nice."
+                : "Nothing to review. Nice."
+              : hasFilters
+                ? "No documents match these filters."
+                : "No documents yet. Upload something or take a photo to get started."}
         </div>
       ) : view === "review" ? (
         <div>
