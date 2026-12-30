@@ -600,8 +600,8 @@ function CreateTaskDialog({
   onClose: () => void;
   onSuccess: () => void;
 }) {
-  const [type, setType] = useState<"matrix_reminder">(
-    (task?.type as "matrix_reminder") || "matrix_reminder"
+  const [type, setType] = useState<"matrix_reminder" | "health_check">(
+    task?.type === "health_check" ? "health_check" : "matrix_reminder"
   );
   const [name, setName] = useState(task?.name || "");
   const [schedule, setSchedule] = useState(task?.schedule || "0 7 * * *");
@@ -702,7 +702,36 @@ function CreateTaskDialog({
         </h2>
 
         <form onSubmit={handleSubmit}>
-          <input type="hidden" value="matrix_reminder" />
+          <div style={{ marginBottom: "16px" }}>
+            <label style={{ display: "block", marginBottom: "4px", color: "var(--text-color)" }}>Type:</label>
+            <select
+              value={type}
+              disabled={Boolean(task)}
+              onChange={(e) => {
+                const next = e.target.value as "matrix_reminder" | "health_check";
+                setType(next);
+                if (next === "health_check" && !name) setName("App health check");
+              }}
+              style={{
+                width: "100%",
+                padding: "10px",
+                background: "#2a2a2a",
+                color: "#e0e0e0",
+                border: "1px solid #444",
+                borderRadius: "6px",
+                fontSize: "14px",
+              }}
+            >
+              <option value="matrix_reminder">Ask the assistant (posts its answer)</option>
+              <option value="health_check">App health check (posts only when something is broken)</option>
+            </select>
+            {type === "health_check" && (
+              <small style={{ color: "var(--text-secondary)" }}>
+                Checks syncs (Goodreads, calendar, daily sync), LM Studio, Paperless, document
+                storage, background jobs, failed scheduled tasks and email accounts.
+              </small>
+            )}
+          </div>
 
           <div style={{ marginBottom: "16px" }}>
             <label style={{ display: "block", marginBottom: "4px", color: "var(--text-color)" }}>Name:</label>
@@ -748,6 +777,18 @@ function CreateTaskDialog({
             <small style={{ color: "var(--text-secondary)" }}>Examples: 0 7 * * * (daily 7am), 0 */4 * * * (every 4 hours)</small>
           </div>
 
+          {type === "health_check" ? (
+            <div style={{ marginBottom: "16px" }}>
+              <label style={{ color: "var(--text-color)" }}>
+                <input
+                  type="checkbox"
+                  checked={query.trim().toLowerCase() === "always"}
+                  onChange={(e) => setQuery(e.target.checked ? "always" : "")}
+                />{" "}
+                Also send an "all clear" message when nothing is wrong
+              </label>
+            </div>
+          ) : (
           <div style={{ marginBottom: "16px" }}>
             <label style={{ display: "block", marginBottom: "4px", color: "var(--text-color)" }}>Query:</label>
             <textarea
@@ -768,6 +809,7 @@ function CreateTaskDialog({
               }}
             />
           </div>
+          )}
 
           <div style={{ marginBottom: "16px" }}>
             <label style={{ display: "block", marginBottom: "4px", color: "var(--text-color)" }}>
