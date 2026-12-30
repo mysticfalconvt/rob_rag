@@ -8,6 +8,7 @@ import {
   serializeDocument,
 } from "@/lib/documents/api";
 import { INDEX_JOB } from "@/lib/documents/constants";
+import { recordCorrespondentCorrection } from "@/lib/documents/learning";
 import { enqueueJob } from "@/lib/jobs/queue";
 import prisma from "@/lib/prisma";
 import { deleteObjects, deletePrefix, storageKeys } from "@/lib/storage";
@@ -216,10 +217,34 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   }
   data.fieldStatus = status as Prisma.InputJsonValue;
 
+  // Learn from a corrected AI sender: "the tagger said X, it is Y"
+  const priorStatus = (doc.fieldStatus as Record<string, string> | null) ?? {};
+  const newCorrespondentId =
+    typeof data.correspondentId === "string" ? data.correspondentId : null;
+  const correctedFrom =
+    newCorrespondentId &&
+    doc.correspondentId &&
+    doc.correspondentId !== newCorrespondentId &&
+    priorStatus.correspondent !== "confirmed"
+      ? await prisma.correspondent.findUnique({
+          where: { id: doc.correspondentId },
+          select: { name: true },
+        })
+      : null;
+
   await prisma.$transaction([
     prisma.document.update({ where: { id }, data }),
     ...ops,
   ]);
+
+  if (correctedFrom && newCorrespondentId) {
+    await recordCorrespondentCorrection(
+      correctedFrom.name,
+      newCorrespondentId,
+    ).catch((error) =>
+      console.warn("[Documents] Could not record correction:", error),
+    );
+  }
 
   // Search chunks embed the metadata header, so refresh them
   if (doc.status === "ready") {

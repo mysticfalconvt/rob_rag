@@ -762,6 +762,98 @@ function DuplicatesSection() {
   );
 }
 
+function LearningSection() {
+  const [stats, setStats] = useState<{
+    corrections: number;
+    reviewed: number;
+    inReview: number;
+  } | null>(null);
+  const [result, setResult] = useState<{
+    examined: number;
+    changed: number;
+    correspondents: number;
+    documentTypes: number;
+    peopleAdded: number;
+    tagsAdded: number;
+  } | null>(null);
+  const [running, setRunning] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    fetchJson<typeof stats>("/api/library/learning")
+      .then(setStats)
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const run = async () => {
+    setRunning(true);
+    setError(null);
+    try {
+      setResult(
+        await fetchJson<NonNullable<typeof result>>(
+          "/api/library/learning",
+          json({}),
+        ),
+      );
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed");
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  return (
+    <div className={styles.panel}>
+      <h2>Learn from corrections</h2>
+      {error && <div className={styles.error}>{error}</div>}
+      <p className={styles.muted}>
+        When you confirm or correct documents, new documents from the same
+        sender get the usual type, people and tags, and a corrected sender name
+        maps to the right one next time. This applies what was learned to the
+        documents still waiting for review; confirmed fields are never changed.
+      </p>
+      {stats && (
+        <p className={styles.muted}>
+          {stats.reviewed} reviewed document{stats.reviewed === 1 ? "" : "s"}{" "}
+          with a sender · {stats.corrections} sender correction
+          {stats.corrections === 1 ? "" : "s"} · {stats.inReview} in review
+        </p>
+      )}
+      <button
+        type="button"
+        className={styles.button}
+        disabled={running}
+        onClick={run}
+      >
+        <i className={`fas ${running ? "fa-spinner fa-spin" : "fa-magic"}`} />{" "}
+        Apply to documents in review
+      </button>
+      {result && (
+        <div className={styles.banner}>
+          <i className={`fas fa-check ${styles.ok}`} />
+          <span>
+            Checked {result.examined}, updated {result.changed}
+            {result.changed > 0 &&
+              `: ${[
+                result.correspondents && `${result.correspondents} sender`,
+                result.documentTypes && `${result.documentTypes} type`,
+                result.peopleAdded && `${result.peopleAdded} people`,
+                result.tagsAdded && `${result.tagsAdded} tags`,
+              ]
+                .filter(Boolean)
+                .join(", ")}`}
+            .
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function JobsSection() {
   const [data, setData] = useState<JobsResponse | null>(null);
 
@@ -1248,6 +1340,7 @@ export default function ManageDocumentsPage() {
       {isAdmin && <LegacySection />}
       <TagCleanupSection />
       <DuplicatesSection />
+      {isAdmin && <LearningSection />}
       <JobsSection />
       {vocab && (
         <CorrespondentsSection

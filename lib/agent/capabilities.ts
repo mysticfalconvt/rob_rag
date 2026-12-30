@@ -58,7 +58,12 @@ export const CAPABILITY_GROUPS: CapabilityGroup[] = [
     label: "Documents (library)",
     description:
       "Scanned/archived documents (bills, records, statements). Also removes document content from knowledge-base search.",
-    tools: ["search_documents", "get_document"],
+    tools: [
+      "search_documents",
+      "get_document",
+      "document_totals",
+      "list_person_documents",
+    ],
     // Includes Paperless documents still waiting to be imported
     ragSources: ["document", "paperless", "custom_ocr"],
   },

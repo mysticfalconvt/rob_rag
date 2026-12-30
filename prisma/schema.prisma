@@ -605,11 +605,28 @@ model DocumentType {
 }
 
 model Correspondent {
-  id        String     @id @default(uuid())
-  name      String     @unique
-  aliases   String[]   @default([])
-  createdAt DateTime   @default(now())
-  documents Document[]
+  id          String                    @id @default(uuid())
+  name        String                    @unique
+  aliases     String[]                  @default([])
+  createdAt   DateTime                  @default(now())
+  documents   Document[]
+  corrections CorrespondentCorrection[]
+}
+
+/// A user correction of an AI-proposed sender: documents where the tagger
+/// proposed `proposedName` (normalized) were refiled under `correspondentId`.
+/// Used to map the same proposal to the right correspondent next time.
+model CorrespondentCorrection {
+  id              String        @id @default(uuid())
+  proposedName    String
+  correspondentId String
+  count           Int           @default(1)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  correspondent   Correspondent @relation(fields: [correspondentId], references: [id], onDelete: Cascade)
+
+  @@unique([proposedName, correspondentId])
+  @@index([correspondentId])
 }
 
 // Household members, with or without an app account
