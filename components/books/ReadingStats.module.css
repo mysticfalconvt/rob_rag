@@ -1,0 +1,248 @@
+/* Uses the --doc-* tokens from app/documents/documents.module.css (.page) */
+.stats {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+  min-width: 0;
+}
+
+.muted {
+  color: var(--doc-muted, #6b7280);
+  font-size: 0.8rem;
+}
+
+.error {
+  color: var(--doc-danger, #dc2626);
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 0.75rem;
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.75rem;
+  border: 1px solid var(--doc-border);
+  border-radius: 8px;
+  background: var(--doc-surface);
+  min-width: 0;
+}
+
+.tile b {
+  font-size: 1.35rem;
+}
+
+.panel {
+  border: 1px solid var(--doc-border);
+  border-radius: 8px;
+  padding: 0.75rem 1rem 1rem;
+  min-width: 0;
+}
+
+.panel h3 {
+  font-size: 0.95rem;
+  margin: 0 0 0.5rem;
+}
+
+.panelHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.toggle {
+  display: inline-flex;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 1px solid var(--doc-border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.toggle button {
+  font: inherit;
+  font-size: 0.8rem;
+  padding: 0.25rem 0.7rem;
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.toggle button + button {
+  border-left: 1px solid var(--doc-border);
+}
+
+.toggle .toggleOn {
+  background: var(--doc-accent-soft);
+  font-weight: 600;
+}
+
+/* The chart scrolls inside its panel on narrow screens, never the page */
+.chartScroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: 0.25rem;
+}
+
+.chart {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  height: 180px;
+  min-width: min-content;
+  padding-top: 0.25rem;
+}
+
+.barCol {
+  flex: 1 0 26px;
+  max-width: 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 26px;
+}
+
+.barValue {
+  font-size: 0.7rem;
+  line-height: 1.2;
+  min-height: 1.2em;
+  color: var(--foreground);
+  white-space: nowrap;
+}
+
+.barTrack {
+  flex: 1;
+  width: 70%;
+  display: flex;
+  align-items: flex-end;
+  border-bottom: 1px solid var(--doc-border);
+}
+
+.bar {
+  width: 100%;
+  min-height: 0;
+  background: var(--doc-accent);
+  border-radius: 4px 4px 0 0;
+}
+
+.barCol:hover .bar {
+  filter: brightness(1.15);
+}
+
+.barYear {
+  font-size: 0.7rem;
+  color: var(--doc-muted, #6b7280);
+  margin-top: 0.2rem;
+}
+
+.note {
+  font-size: 0.78rem;
+  color: var(--doc-muted, #6b7280);
+  margin-top: 0.5rem;
+}
+
+.tableView {
+  margin-top: 0.5rem;
+  font-size: 0.85rem;
+}
+
+.tableView summary {
+  cursor: pointer;
+  color: var(--doc-muted, #6b7280);
+}
+
+.tableView table {
+  border-collapse: collapse;
+  margin-top: 0.5rem;
+  width: 100%;
+  max-width: 420px;
+}
+
+.tableView th,
+.tableView td {
+  text-align: right;
+  padding: 0.2rem 0.5rem;
+  border-bottom: 1px solid var(--doc-border);
+}
+
+.tableView th:first-child {
+  text-align: left;
+}
+
+.lists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 0.75rem;
+}
+
+.rankList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 0.85rem;
+}
+
+.rankList li {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.25rem 0;
+  border-bottom: 1px solid var(--doc-border);
+  min-width: 0;
+}
+
+.rankList li > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.rankList li > :last-child {
+  flex-shrink: 0;
+}
+
+.subhead {
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--doc-muted, #6b7280);
+  margin: 0.5rem 0 0.15rem;
+}
+
+.linkButton {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--doc-border);
+}
+
+.linkButton:hover {
+  text-decoration-color: currentColor;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}

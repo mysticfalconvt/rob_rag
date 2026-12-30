@@ -30,7 +30,7 @@ export async function GET(req: NextRequest) {
     await ensureDefaultScheduledTasks();
 
     const { searchParams } = new URL(req.url);
-    const type = searchParams.get("type"); // "matrix_reminder" or "auto_sync"
+    const type = searchParams.get("type"); // "matrix_reminder" or "health_check"
     const enabled = searchParams.get("enabled"); // "true" or "false"
 
     const where: any = {};

@@ -203,6 +203,10 @@ export default function DocumentsPage() {
   const [type, setType] = useState("");
   const [correspondent, setCorrespondent] = useState("");
   const [person, setPerson] = useState("");
+  const [mine, setMine] = useState(false);
+  const [me, setMe] = useState<{ person: { name: string } | null } | null>(
+    null,
+  );
   const [tag, setTag] = useState("");
   const [collection, setCollection] = useState<Pick<
     DocumentCollectionItem,
@@ -233,6 +237,10 @@ export default function DocumentsPage() {
       });
     }
     if (p.get("review") === "1") setView("review");
+    if (p.get("mine") === "1") setMine(true);
+    fetchJson<{ person: { name: string } | null }>("/api/me")
+      .then(setMe)
+      .catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -250,6 +258,7 @@ export default function DocumentsPage() {
     type,
     correspondent,
     person,
+    mine,
     tag,
     collection?.id,
     sort,
@@ -262,10 +271,11 @@ export default function DocumentsPage() {
     if (type) p.set("type", type);
     if (correspondent) p.set("correspondent", correspondent);
     if (person) p.set("person", person);
+    if (mine) p.set("mine", "1");
     if (tag) p.append("tag", tag);
     if (collection) p.set("collection", collection.id);
     return p.toString();
-  }, [debouncedQ, type, correspondent, person, tag, collection]);
+  }, [debouncedQ, type, correspondent, person, mine, tag, collection]);
 
   // "Save as collection": the active collection's filter refined by the
   // dropdowns and search
@@ -299,7 +309,7 @@ export default function DocumentsPage() {
       const [list, review] = await Promise.all([
         fetchJson<ListResponse>(`/api/library/documents?${query}`),
         fetchJson<ListResponse>(
-          "/api/library/documents?review=1&status=ready&limit=1",
+          `/api/library/documents?review=1&status=ready&limit=1${mine ? "&mine=1" : ""}`,
         ),
       ]);
       setData(list);
@@ -310,7 +320,7 @@ export default function DocumentsPage() {
     } finally {
       setLoading(false);
     }
-  }, [query]);
+  }, [query, mine]);
 
   const loadVocab = useCallback(() => {
     fetchJson<Vocabulary>("/api/library/vocabulary")
@@ -345,8 +355,9 @@ export default function DocumentsPage() {
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
   const hasFilters = Boolean(
-    q || type || correspondent || person || tag || collection,
+    q || type || correspondent || person || mine || tag || collection,
   );
+  const noPerson = me !== null && !me.person;
 
   return (
     <div className={styles.page}>
@@ -395,6 +406,19 @@ export default function DocumentsPage() {
       />
 
       <div className={styles.filters}>
+        <button
+          type="button"
+          className={`${styles.tagOption} ${mine ? styles.tagOptionOn : ""}`}
+          aria-pressed={mine}
+          onClick={() => setMine((m) => !m)}
+          title={
+            noPerson
+              ? "Your account isn't linked to a household person yet (an admin can link it under Users or Documents → Manage)"
+              : `Documents for ${me?.person?.name ?? "you"}`
+          }
+        >
+          <i className="fas fa-user" /> Mine
+        </button>
         <input
           className={`${styles.input} ${styles.search}`}
           placeholder="Search title, text, sender…"
@@ -473,6 +497,7 @@ export default function DocumentsPage() {
               setType("");
               setCorrespondent("");
               setPerson("");
+              setMine(false);
               setTag("");
               setCollection(null);
             }}
@@ -499,11 +524,15 @@ export default function DocumentsPage() {
         </div>
       ) : data && data.documents.length === 0 ? (
         <div className={styles.empty}>
-          {view === "review"
-            ? "Nothing to review. Nice."
-            : hasFilters
-              ? "No documents match these filters."
-              : "No documents yet. Upload something or take a photo to get started."}
+          {mine && noPerson
+            ? "Your account isn't linked to a household person yet, so nothing is marked as yours. An admin can link it under Users or Documents → Manage."
+            : view === "review"
+              ? mine
+                ? "Nothing of yours to review. Nice."
+                : "Nothing to review. Nice."
+              : hasFilters
+                ? "No documents match these filters."
+                : "No documents yet. Upload something or take a photo to get started."}
         </div>
       ) : view === "review" ? (
         <div>

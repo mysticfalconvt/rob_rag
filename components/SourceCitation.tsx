@@ -15,6 +15,23 @@ import {
 } from "@/types/source";
 import styles from "./SourceCitation.module.css";
 
+/**
+ * Where an internal source opens: library documents on their page, Goodreads
+ * books on the Books page with the book open (goodreads://<userId>/<bookId>),
+ * everything else in the file viewer.
+ */
+export function internalSourceHref(source: Source): string {
+  const path = source.filePath;
+  if (path.startsWith("document://")) {
+    return `/documents/${path.slice("document://".length)}`;
+  }
+  if (path.startsWith("goodreads://")) {
+    const bookId = path.slice("goodreads://".length).split("/")[1];
+    if (bookId) return `/books?book=${encodeURIComponent(bookId)}`;
+  }
+  return `/files/${encodeURIComponent(path)}?chunk=${encodeURIComponent(source.chunk)}`;
+}
+
 interface SourceCitationProps {
   sources: Source[];
 }
@@ -127,10 +144,7 @@ export default function SourceCitation({ sources }: SourceCitationProps) {
                 </a>
               ) : (
                 <Link
-                  href={
-                    libraryUrl ??
-                    `/files/${encodeURIComponent(source.filePath)}?chunk=${encodeURIComponent(source.chunk)}`
-                  }
+                  href={libraryUrl ?? internalSourceHref(source)}
                   className={styles.sourceLink}
                 >
                   {inner}

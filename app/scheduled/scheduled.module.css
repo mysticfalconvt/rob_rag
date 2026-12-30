@@ -1,0 +1,37 @@
+/* Theme tokens for the Scheduled page (inline styles use these) */
+.theme {
+  --sched-text: var(--foreground);
+  --sched-muted: #6b7280;
+  --sched-border: #d1d5db;
+  --sched-surface: #f9fafb;
+  --sched-dialog-bg: var(--background);
+  --sched-accent: #2563eb;
+  --sched-ok-bg: #d1fae5;
+  --sched-ok-text: #065f46;
+  --sched-ok-border: #a7f3d0;
+  --sched-err-bg: #fee2e2;
+  --sched-err-text: #991b1b;
+  --sched-err-border: #fecaca;
+  --sched-shadow: rgba(0, 0, 0, 0.25);
+  /* Older inline styles refer to these generic names */
+  --text-color: var(--sched-text);
+  --text-secondary: var(--sched-muted);
+  --border-color: var(--sched-border);
+}
+
+@media (prefers-color-scheme: dark) {
+  .theme {
+    --sched-muted: #9ca3af;
+    --sched-border: #3f3f46;
+    --sched-surface: #1f1f23;
+    --sched-dialog-bg: #18181b;
+    --sched-accent: #60a5fa;
+    --sched-ok-bg: #052e1f;
+    --sched-ok-text: #6ee7b7;
+    --sched-ok-border: #065f46;
+    --sched-err-bg: #3a1212;
+    --sched-err-text: #fca5a5;
+    --sched-err-border: #7f1d1d;
+    --sched-shadow: rgba(0, 0, 0, 0.7);
+  }
+}

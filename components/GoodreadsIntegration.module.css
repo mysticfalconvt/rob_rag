@@ -96,6 +96,24 @@
   color: #6b7280;
 }
 
+.profileUrl {
+  overflow-wrap: anywhere;
+  font-family: monospace;
+  font-size: 0.8rem;
+}
+
+.buttonRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.buttonRow .saveButton {
+  width: auto;
+  flex: 1;
+}
+
 @media (prefers-color-scheme: dark) {
   .formGroup label {
     color: #ededed;
