@@ -256,7 +256,67 @@ export class GoodreadsPlugin implements DataSourcePlugin {
           },
         ],
       },
+      {
+        name: "suggest_books",
+        description:
+          "Suggest what a household member should read next, based on their Goodreads ratings, favorite authors and shelves (prefers the next book of series they rated highly). Uses only local data. Use when someone asks for book recommendations or what to read next.",
+        parameters: [
+          {
+            name: "reader",
+            type: "string",
+            required: false,
+            description:
+              "First name of the reader (e.g. Gemma). Omit for the person asking.",
+          },
+        ],
+        hasCustomExecution: true,
+      },
     ];
+  }
+
+  async executeTool(toolName: string, params: QueryParams): Promise<string> {
+    if (toolName !== "suggest_books") return `Unknown tool: ${toolName}`;
+    try {
+      const { getBookSuggestions } = await import("../bookSuggestions");
+      const name =
+        typeof params.reader === "string" ? params.reader.trim() : "";
+      const reader = name
+        ? await prisma.goodreadsUser.findFirst({
+            where: {
+              OR: [
+                { name: { startsWith: name, mode: "insensitive" } },
+                { person: { name: { startsWith: name, mode: "insensitive" } } },
+              ],
+            },
+            select: { id: true },
+          })
+        : params.userId
+          ? await prisma.goodreadsUser.findFirst({
+              where: { person: { userId: String(params.userId) } },
+              select: { id: true },
+            })
+          : null;
+      if (!reader) {
+        return name
+          ? `No Goodreads reader named ${name}.`
+          : "I don't know whose shelves to use. Ask again with the reader's name.";
+      }
+      const r = await getBookSuggestions(reader.id);
+      const line = (s: { title: string; author: string; reason: string }) =>
+        `- ${s.title}${s.author ? ` by ${s.author}` : ""}${s.reason ? `: ${s.reason}` : ""}`;
+      const parts = [`Book suggestions for ${r.readerName}:`];
+      if (r.upNext.length) {
+        parts.push("Already on their Want to read shelf, next in a series:");
+        parts.push(...r.upNext.map(line));
+      }
+      parts.push(
+        ...(r.suggestions.length ? r.suggestions.map(line) : ["(none)"]),
+      );
+      parts.push(`(Books page: /books?user=${r.readerId}&view=next)`);
+      return parts.join("\n");
+    } catch (error) {
+      return `Couldn't make suggestions: ${error instanceof Error ? error.message : String(error)}`;
+    }
   }
 
   async scan(options?: any): Promise<ScanResult> {

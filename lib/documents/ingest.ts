@@ -12,7 +12,16 @@ export interface IngestInput {
   buffer: Buffer;
   filename: string;
   declaredMime?: string;
-  source: "upload" | "camera" | "paperless" | "legacy" | "email" | "folder";
+  source:
+    | "upload"
+    | "camera"
+    | "paperless"
+    | "legacy"
+    | "email"
+    | "folder"
+    | "matrix"
+    | "voice"
+    | "web";
   sourceRef?: string;
   title?: string;
   capturedAt?: Date | null;
@@ -26,6 +35,8 @@ export interface IngestInput {
   extra?: Partial<
     Pick<Prisma.DocumentUncheckedCreateInput, "notes" | "asn" | "customFields">
   >;
+  /** Accept audio files (voice notes; transcribed during processing). */
+  allowAudio?: boolean;
   /** Hints passed to metadata extraction (e.g. values from Paperless). */
   hints?: Record<string, string | null | undefined>;
   /**
@@ -50,7 +61,12 @@ export class UnsupportedFileError extends Error {}
 export async function ingestDocument(
   input: IngestInput,
 ): Promise<IngestResult> {
-  const type = detectFileType(input.buffer, input.filename, input.declaredMime);
+  const type = detectFileType(
+    input.buffer,
+    input.filename,
+    input.declaredMime,
+    { allowAudio: input.allowAudio },
+  );
   if (!type) {
     throw new UnsupportedFileError(
       `Unsupported file type: ${input.filename || "unnamed file"}`,

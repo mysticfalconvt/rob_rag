@@ -3,10 +3,15 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import styles from "@/app/documents/documents.module.css";
+import capture from "./capture.module.css";
+import SaveUrlForm, { findUrl, saveUrl } from "./SaveUrlForm";
 import { takeSharedFiles } from "./sharedFiles";
+import VoiceNoteButton, { type CaptureResult } from "./VoiceNoteButton";
 
 const ACCEPT =
   "application/pdf,image/jpeg,image/png,image/webp,image/tiff,.docx,.txt,.md";
+// Audio uploads become transcribed voice notes (when transcription is set up)
+const ACCEPT_AUDIO = ",audio/*,.m4a,.mp3,.wav,.webm,.ogg";
 
 interface UploadResult {
   filename: string;
@@ -34,6 +39,8 @@ export default function UploadPanel({
   const [notice, setNotice] = useState<string | null>(null);
   // Clean up camera photos on the server (crop, contrast, sharpen)
   const [enhance, setEnhance] = useState(true);
+  // Voice notes need a transcription server (Manage → Voice notes)
+  const [voiceNotes, setVoiceNotes] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
 
@@ -76,6 +83,22 @@ export default function UploadPanel({
     [onUploaded],
   );
 
+  useEffect(() => {
+    fetch("/api/library/capture")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setVoiceNotes(Boolean(d?.voiceNotes)))
+      .catch(() => {});
+  }, []);
+
+  // Voice notes and saved web pages land in the same results list
+  const addCaptured = useCallback(
+    (r: CaptureResult) => {
+      setResults((prev) => [r, ...prev].slice(0, 20));
+      if (r.id && !r.duplicate) onUploaded?.([r.id]);
+    },
+    [onUploaded],
+  );
+
   // Files shared from another app (Android share sheet → service worker).
   // Runs once; `upload` changes identity whenever the parent re-renders.
   const sharedChecked = useRef(false);
@@ -90,14 +113,25 @@ export default function UploadPanel({
       );
     } else if (shared === "error") {
       setNotice("Couldn't read the shared files. Please try again.");
+    }
+    // A shared link: save the web page
+    const sharedUrl =
+      params.get("sharedUrl") ?? findUrl(params.get("sharedText"));
+    if (sharedUrl) {
+      setNotice("Saving the shared web page…");
+      saveUrl(sharedUrl).then((r) => {
+        setNotice(null);
+        addCaptured(r);
+      });
     } else if (params.get("sharedText")) {
       setNotice(
-        "Only files can be added here. Text and links can't be shared to documents.",
+        "Only files and links can be added here. Plain text can't be shared to documents.",
       );
     }
-    if (shared) {
+    if (shared || sharedUrl) {
       params.delete("shared");
       params.delete("sharedText");
+      params.delete("sharedUrl");
       const qs = params.toString();
       window.history.replaceState(
         null,
@@ -115,7 +149,7 @@ export default function UploadPanel({
         }
       })
       .catch(() => setNotice("Couldn't read the shared files."));
-  }, [upload]);
+  }, [upload, addCaptured]);
 
   // Paste files/screenshots anywhere on the page
   useEffect(() => {
@@ -187,8 +221,9 @@ export default function UploadPanel({
           : "Drop files here, paste, or use the buttons below"}
       </div>
       <div className={styles.muted}>
-        PDF, images, Word (.docx) or text. Each document is OCR'd and tagged
-        automatically.
+        PDF, images, Word (.docx) or text
+        {voiceNotes ? ", or audio (transcribed)" : ""}. Each document is OCR'd
+        and tagged automatically.
       </div>
 
       <div className={styles.dropzoneButtons}>
@@ -211,12 +246,19 @@ export default function UploadPanel({
         </button>
       </div>
 
+      <div className={capture.captureRow}>
+        {voiceNotes && (
+          <VoiceNoteButton onSaved={addCaptured} disabled={uploading} />
+        )}
+        <SaveUrlForm onSaved={addCaptured} />
+      </div>
+
       <input
         ref={fileInput}
         className={styles.hiddenInput}
         type="file"
         multiple
-        accept={ACCEPT}
+        accept={voiceNotes ? ACCEPT + ACCEPT_AUDIO : ACCEPT}
         onChange={(e) => {
           upload(Array.from(e.target.files ?? []));
           e.target.value = "";

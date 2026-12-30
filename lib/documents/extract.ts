@@ -21,7 +21,7 @@ import { cleanOcrText, findRepetitionStart } from "./repetition";
 export interface ExtractedPage {
   pageNumber: number;
   text: string;
-  method: "text_layer" | "vision" | "plain_text";
+  method: "text_layer" | "vision" | "plain_text" | "transcription";
   image?: Buffer; // JPEG
   width?: number;
   height?: number;
@@ -39,7 +39,7 @@ export interface ExtractOptions {
 
 export interface ExtractResult {
   pages: ExtractedPage[];
-  ocrMethod: "text_layer" | "vision" | "mixed" | "plain_text";
+  ocrMethod: "text_layer" | "vision" | "mixed" | "plain_text" | "transcription";
   capturedAt?: Date;
 }
 
@@ -257,6 +257,20 @@ export async function extractDocument(
           image: out.jpeg,
           width: out.width,
           height: out.height,
+        },
+      ];
+      break;
+    }
+    case "audio": {
+      // Voice note: the transcript is the document's text (lib/documents/transcribe.ts)
+      const { transcribeAudio } = await import("./transcribe");
+      await options.onProgress?.(0.05);
+      const text = await transcribeAudio(buffer);
+      pages = [
+        {
+          pageNumber: 1,
+          text: text || "[no speech detected]",
+          method: "transcription",
         },
       ];
       break;

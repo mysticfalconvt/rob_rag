@@ -5,6 +5,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CollectionsBar, {
   type DocumentCollectionItem,
 } from "@/components/documents/CollectionsBar";
+import {
+  ActiveFilterChips,
+  type ActiveFilters,
+  SmartFilterButton,
+} from "@/components/documents/SmartFilter";
 import TextPreview from "@/components/documents/TextPreview";
 import {
   fetchJson,
@@ -17,6 +22,7 @@ import UpcomingPanel from "@/components/documents/UpcomingPanel";
 import UploadPanel from "@/components/documents/UploadPanel";
 import ZipDownloadButton from "@/components/documents/ZipDownloadButton";
 import type { CollectionFilter } from "@/lib/documents/collections";
+import type { NlFilterResult } from "@/lib/documents/nlFilter";
 import styles from "./documents.module.css";
 
 type View = "all" | "review";
@@ -208,6 +214,10 @@ export default function DocumentsPage() {
     null,
   );
   const [tag, setTag] = useState("");
+  // Document date range (set by the smart filter or ?from=&to=)
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [smartNote, setSmartNote] = useState<string | null>(null);
   const [collection, setCollection] = useState<Pick<
     DocumentCollectionItem,
     "id" | "name" | "filter"
@@ -229,6 +239,8 @@ export default function DocumentsPage() {
     if (p.get("person")) setPerson(p.get("person") as string);
     if (p.get("tag")) setTag(p.get("tag") as string);
     if (p.get("q")) setQ(p.get("q") as string);
+    if (p.get("from")) setFrom(p.get("from") as string);
+    if (p.get("to")) setTo(p.get("to") as string);
     if (p.get("collection")) {
       setCollection({
         id: p.get("collection") as string,
@@ -260,6 +272,8 @@ export default function DocumentsPage() {
     person,
     mine,
     tag,
+    from,
+    to,
     collection?.id,
     sort,
   ]);
@@ -273,9 +287,21 @@ export default function DocumentsPage() {
     if (person) p.set("person", person);
     if (mine) p.set("mine", "1");
     if (tag) p.append("tag", tag);
+    if (from) p.set("from", from);
+    if (to) p.set("to", to);
     if (collection) p.set("collection", collection.id);
     return p.toString();
-  }, [debouncedQ, type, correspondent, person, mine, tag, collection]);
+  }, [
+    debouncedQ,
+    type,
+    correspondent,
+    person,
+    mine,
+    tag,
+    from,
+    to,
+    collection,
+  ]);
 
   // "Save as collection": the active collection's filter refined by the
   // dropdowns and search
@@ -288,8 +314,10 @@ export default function DocumentsPage() {
       ...(correspondent ? { correspondents: [correspondent] } : {}),
       ...(person ? { people: [person] } : {}),
       ...(tag ? { tags: [...new Set([...(base.tags ?? []), tag])] } : {}),
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
     };
-  }, [collection, debouncedQ, type, correspondent, person, tag]);
+  }, [collection, debouncedQ, type, correspondent, person, tag, from, to]);
 
   const query = useMemo(() => {
     const p = new URLSearchParams(filterQuery);
@@ -355,8 +383,60 @@ export default function DocumentsPage() {
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
   const hasFilters = Boolean(
-    q || type || correspondent || person || mine || tag || collection,
+    q ||
+      type ||
+      correspondent ||
+      person ||
+      mine ||
+      tag ||
+      from ||
+      to ||
+      collection,
   );
+
+  const activeFilters: ActiveFilters = {
+    q,
+    type,
+    correspondent,
+    person,
+    tag,
+    from,
+    to,
+  };
+  const setActiveFilters = (patch: Partial<ActiveFilters>) => {
+    if (patch.q !== undefined) setQ(patch.q);
+    if (patch.type !== undefined) setType(patch.type);
+    if (patch.correspondent !== undefined) {
+      setCorrespondent(patch.correspondent);
+    }
+    if (patch.person !== undefined) setPerson(patch.person);
+    if (patch.tag !== undefined) setTag(patch.tag);
+    if (patch.from !== undefined) setFrom(patch.from);
+    if (patch.to !== undefined) setTo(patch.to);
+  };
+  // Smart filter: replace the filters with what was understood
+  const applySmart = (r: NlFilterResult) => {
+    const f = r.filters;
+    setActiveFilters({
+      q: f.q ?? "",
+      type: f.type ?? "",
+      correspondent: f.correspondent ?? "",
+      person: f.person ?? "",
+      tag: f.tags[0] ?? "",
+      from: f.from ?? "",
+      to: f.to ?? "",
+    });
+    const understood = Boolean(
+      f.type || f.correspondent || f.person || f.tags.length || f.from || f.to,
+    );
+    setSmartNote(
+      understood
+        ? r.method === "fallback"
+          ? "✨ Filters (quick match; the model was unavailable):"
+          : "✨ Filters:"
+        : "✨ No filters recognized; searching the text instead.",
+    );
+  };
   const noPerson = me !== null && !me.person;
 
   return (
@@ -401,7 +481,9 @@ export default function DocumentsPage() {
         activeId={collection?.id ?? null}
         onSelect={(c) => setCollection(c)}
         currentFilter={currentFilter}
-        canSave={Boolean(debouncedQ || type || correspondent || person || tag)}
+        canSave={Boolean(
+          debouncedQ || type || correspondent || person || tag || from || to,
+        )}
         refreshKey={data?.total}
       />
 
@@ -425,6 +507,7 @@ export default function DocumentsPage() {
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
+        <SmartFilterButton query={q} onApply={applySmart} />
         <select
           className={styles.select}
           value={type}
@@ -499,6 +582,9 @@ export default function DocumentsPage() {
               setPerson("");
               setMine(false);
               setTag("");
+              setFrom("");
+              setTo("");
+              setSmartNote(null);
               setCollection(null);
             }}
           >
@@ -513,6 +599,13 @@ export default function DocumentsPage() {
           />
         )}
       </div>
+
+      <ActiveFilterChips
+        filters={activeFilters}
+        vocab={vocab}
+        onChange={setActiveFilters}
+        note={smartNote}
+      />
 
       {error && (
         <div className={`${styles.banner} ${styles.bannerError}`}>{error}</div>
