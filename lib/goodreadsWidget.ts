@@ -1,4 +1,4 @@
-import { indexGoodreadsBooks } from "./goodreads";
+import { cleanLegacyGoodreadsReviews, indexGoodreadsBooks } from "./goodreads";
 import prisma from "./prisma";
 
 /**
@@ -289,6 +289,10 @@ export async function syncGoodreadsUser(
     throw new Error(
       "Could not find a Goodreads user id in the configured URL. Use your profile URL, e.g. https://www.goodreads.com/user/show/123456-name",
     );
+  }
+  const repaired = await cleanLegacyGoodreadsReviews(userId);
+  if (repaired) {
+    console.log(`[Goodreads] Cleaned ${repaired} reviews saved by the old RSS parser`);
   }
   const books = await fetchRecentGoodreadsBooks(profileId);
   const { created, updated } = await importWidgetBooks(userId, books);

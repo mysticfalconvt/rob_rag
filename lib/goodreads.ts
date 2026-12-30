@@ -134,6 +134,38 @@ export async function parseGoodreadsRSS(
 }
 
 /**
+ * The old RSS parser stored Goodreads' metadata block ("author: … average
+ * rating: … shelves: … review: <text>") as the review. Keep only the text after
+ * "review:"; returns the input unchanged when it isn't that block.
+ */
+export function cleanRssReviewText(text: string | null): string | null {
+  if (!text) return text;
+  if (!/average rating:/i.test(text) || !/review:/i.test(text)) return text;
+  const review = text.slice(text.toLowerCase().lastIndexOf("review:") + 7);
+  return review.replace(/\s+/g, " ").trim() || null;
+}
+
+/** One-off repair of reviews saved by the old RSS parser (idempotent). */
+export async function cleanLegacyGoodreadsReviews(
+  userId?: string,
+): Promise<number> {
+  const rows = await prisma.goodreadsBook.findMany({
+    where: {
+      ...(userId ? { userId } : {}),
+      reviewText: { contains: "average rating:" },
+    },
+    select: { id: true, reviewText: true },
+  });
+  for (const row of rows) {
+    await prisma.goodreadsBook.update({
+      where: { id: row.id },
+      data: { reviewText: cleanRssReviewText(row.reviewText) },
+    });
+  }
+  return rows.length;
+}
+
+/**
  * Import books for a user from parsed data
  */
 export async function importBooksForUser(
@@ -437,8 +469,9 @@ export function generateBookChunk(userName: string, book: any): string {
   }
 
   // Review
-  if (book.reviewText && book.reviewText.trim()) {
-    mainText += ` Review: ${book.reviewText}`;
+  const review = cleanRssReviewText(book.reviewText ?? null);
+  if (review?.trim()) {
+    mainText += ` Review: ${review}`;
   }
 
   // Additional metadata

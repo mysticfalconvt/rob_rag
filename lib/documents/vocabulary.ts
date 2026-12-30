@@ -246,8 +246,20 @@ export function isRedundantTag(
   }
   const norm = normalizeName(raw);
   if (!norm) return true;
+  // Plain lowercase words (normalizeName drops words like "bank")
+  const words = (s: string) => s.toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  const rawWords = words(raw);
   for (const c of vocab.correspondents) {
-    if ([c.name, ...c.aliases].some((n) => normalizeName(n) === norm)) {
+    const names = [c.name, ...c.aliases];
+    if (names.some((n) => normalizeName(n) === norm)) return true;
+    // "community bank" for "Community National Bank"
+    if (
+      rawWords.length >= 2 &&
+      names.some((n) => {
+        const w = new Set(words(n));
+        return rawWords.every((x) => w.has(x));
+      })
+    ) {
       return true;
     }
   }
@@ -255,8 +267,9 @@ export function isRedundantTag(
   for (const p of vocab.people) {
     const names = [p.name, ...p.aliases].map(normalizeName).filter(Boolean);
     if (names.includes(norm)) return true;
-    const first = normalizeName(p.name).split(" ")[0];
-    if (first && tokens[0] === first && tokens.length <= 3) return true;
+    // Any first name or alias, alone or with a surname: "kathy boskind"
+    const firsts = new Set(names.map((n) => n.split(" ")[0]));
+    if (tokens.length <= 3 && firsts.has(tokens[0])) return true;
   }
   return false;
 }
