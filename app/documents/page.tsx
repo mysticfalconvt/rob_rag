@@ -2,6 +2,9 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import CollectionsBar, {
+  type DocumentCollectionItem,
+} from "@/components/documents/CollectionsBar";
 import TextPreview from "@/components/documents/TextPreview";
 import {
   fetchJson,
@@ -12,6 +15,8 @@ import {
 } from "@/components/documents/types";
 import UpcomingPanel from "@/components/documents/UpcomingPanel";
 import UploadPanel from "@/components/documents/UploadPanel";
+import ZipDownloadButton from "@/components/documents/ZipDownloadButton";
+import type { CollectionFilter } from "@/lib/documents/collections";
 import styles from "./documents.module.css";
 
 type View = "all" | "review";
@@ -199,6 +204,10 @@ export default function DocumentsPage() {
   const [correspondent, setCorrespondent] = useState("");
   const [person, setPerson] = useState("");
   const [tag, setTag] = useState("");
+  const [collection, setCollection] = useState<Pick<
+    DocumentCollectionItem,
+    "id" | "name" | "filter"
+  > | null>(null);
   const [sort, setSort] = useState("date");
   const [page, setPage] = useState(1);
   const [data, setData] = useState<ListResponse | null>(null);
@@ -216,6 +225,13 @@ export default function DocumentsPage() {
     if (p.get("person")) setPerson(p.get("person") as string);
     if (p.get("tag")) setTag(p.get("tag") as string);
     if (p.get("q")) setQ(p.get("q") as string);
+    if (p.get("collection")) {
+      setCollection({
+        id: p.get("collection") as string,
+        name: "Collection",
+        filter: {},
+      });
+    }
     if (p.get("review") === "1") setView("review");
   }, []);
 
@@ -228,15 +244,45 @@ export default function DocumentsPage() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset on filter change
   useEffect(() => {
     setPage(1);
-  }, [view, debouncedQ, type, correspondent, person, tag, sort]);
+  }, [
+    view,
+    debouncedQ,
+    type,
+    correspondent,
+    person,
+    tag,
+    collection?.id,
+    sort,
+  ]);
 
-  const query = useMemo(() => {
+  // The filters alone (shared by the list, zip export and collections)
+  const filterQuery = useMemo(() => {
     const p = new URLSearchParams();
     if (debouncedQ) p.set("q", debouncedQ);
     if (type) p.set("type", type);
     if (correspondent) p.set("correspondent", correspondent);
     if (person) p.set("person", person);
     if (tag) p.append("tag", tag);
+    if (collection) p.set("collection", collection.id);
+    return p.toString();
+  }, [debouncedQ, type, correspondent, person, tag, collection]);
+
+  // "Save as collection": the active collection's filter refined by the
+  // dropdowns and search
+  const currentFilter = useMemo<CollectionFilter>(() => {
+    const base = collection?.filter ?? {};
+    return {
+      ...base,
+      ...(debouncedQ ? { q: debouncedQ } : {}),
+      ...(type ? { types: [type] } : {}),
+      ...(correspondent ? { correspondents: [correspondent] } : {}),
+      ...(person ? { people: [person] } : {}),
+      ...(tag ? { tags: [...new Set([...(base.tags ?? []), tag])] } : {}),
+    };
+  }, [collection, debouncedQ, type, correspondent, person, tag]);
+
+  const query = useMemo(() => {
+    const p = new URLSearchParams(filterQuery);
     if (view === "review") {
       p.set("review", "1");
       p.set("status", "ready");
@@ -246,7 +292,7 @@ export default function DocumentsPage() {
     p.set("page", String(page));
     p.set("limit", String(PAGE_SIZE));
     return p.toString();
-  }, [debouncedQ, type, correspondent, person, tag, view, sort, page]);
+  }, [filterQuery, view, sort, page]);
 
   const load = useCallback(async () => {
     try {
@@ -298,7 +344,9 @@ export default function DocumentsPage() {
   }, [anyBusy, loadVocab]);
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
-  const hasFilters = Boolean(q || type || correspondent || person || tag);
+  const hasFilters = Boolean(
+    q || type || correspondent || person || tag || collection,
+  );
 
   return (
     <div className={styles.page}>
@@ -337,6 +385,14 @@ export default function DocumentsPage() {
           )}
         </button>
       </div>
+
+      <CollectionsBar
+        activeId={collection?.id ?? null}
+        onSelect={(c) => setCollection(c)}
+        currentFilter={currentFilter}
+        canSave={Boolean(debouncedQ || type || correspondent || person || tag)}
+        refreshKey={data?.total}
+      />
 
       <div className={styles.filters}>
         <input
@@ -418,10 +474,18 @@ export default function DocumentsPage() {
               setCorrespondent("");
               setPerson("");
               setTag("");
+              setCollection(null);
             }}
           >
             Clear
           </button>
+        )}
+        {view === "all" && data && data.total > 0 && (
+          <ZipDownloadButton
+            url={`/api/library/documents/export?${filterQuery}`}
+            filename={`${collection?.name ?? "Documents"} ${new Date().toISOString().slice(0, 10)}.zip`}
+            label={`Download zip (${data.total})`}
+          />
         )}
       </div>
 

@@ -17,6 +17,7 @@ export interface AgentSource {
   chunk: string;
   score: number;
   source: string;
+  pageNumber?: number | null;
   relevanceScore?: number;
   isReferenced?: boolean;
 }

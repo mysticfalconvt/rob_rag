@@ -757,3 +757,15 @@ model Job {
   @@index([type, status])
   @@index([dedupeKey])
 }
+
+// Smart collection: a saved document filter (see lib/documents/collections.ts)
+model DocumentCollection {
+  id          String   @id @default(uuid())
+  name        String
+  filter      Json // CollectionFilter: types, correspondents, people, tags, dates, year, preset, q
+  createdById String? // AuthUser id (no FK: collections are shared by the household)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([createdAt])
+}

@@ -157,6 +157,7 @@ export async function searchWithPgVector(
           paperlessCorrespondent?: string;
           chunkIndex?: number;
           totalChunks?: number;
+          pageNumber?: number | null;
         }>
       >(`
         SELECT
@@ -179,7 +180,8 @@ export async function searchWithPgVector(
           "paperlessTags",
           "paperlessCorrespondent",
           "chunkIndex",
-          "totalChunks"
+          "totalChunks",
+          "pageNumber"
         FROM "DocumentChunk"
         ${whereClause}
         ORDER BY embedding <=> '${vectorStr}'::vector
@@ -208,6 +210,7 @@ export async function searchWithPgVector(
         paperlessCorrespondent: r.paperlessCorrespondent,
         chunkIndex: r.chunkIndex,
         totalChunks: r.totalChunks,
+        pageNumber: r.pageNumber ?? null,
       },
       // Convert cosine distance to similarity score (0-1 range, higher is better)
       score: 1 - r.distance / 2,
@@ -250,6 +253,7 @@ export async function searchKeyword(
       source: string;
       chunkIndex: number | null;
       totalChunks: number | null;
+      pageNumber: number | null;
       userId: string | null;
       userName: string | null;
       bookTitle: string | null;
@@ -279,7 +283,8 @@ export async function searchKeyword(
       LIMIT ${Math.max(1, Math.floor(limit)) * 3}
     )
     SELECT hits.content, hits."fileName", hits."filePath", hits."fileType",
-      hits.source, hits."chunkIndex", hits."totalChunks", hits."userId",
+      hits.source, hits."chunkIndex", hits."totalChunks", hits."pageNumber",
+      hits."userId",
       hits."userName", hits."bookTitle", hits."bookAuthor", hits."userRating",
       hits."dateRead", hits.shelves,
       hits.embedding <=> '${vectorStr}'::vector AS distance,
@@ -314,6 +319,7 @@ export async function searchKeyword(
         shelves: r.shelves,
         chunkIndex: r.chunkIndex,
         totalChunks: r.totalChunks,
+        pageNumber: r.pageNumber ?? null,
         keywordMatch: true,
       },
       score: Math.min(1, 1 - r.distance / 2 + KEYWORD_BOOST * coverage),
@@ -401,6 +407,7 @@ export async function hybridSearch(
           paperlessTitle?: string;
           chunkIndex?: number;
           totalChunks?: number;
+          pageNumber?: number | null;
         }>
       >(`
         SELECT
@@ -421,7 +428,8 @@ export async function hybridSearch(
           "paperlessId",
           "paperlessTitle",
           "chunkIndex",
-          "totalChunks"
+          "totalChunks",
+          "pageNumber"
         FROM "DocumentChunk"
         ${whereClause}
         ORDER BY embedding <=> '${vectorStr}'::vector
@@ -447,6 +455,7 @@ export async function hybridSearch(
         paperlessTitle: r.paperlessTitle,
         chunkIndex: r.chunkIndex,
         totalChunks: r.totalChunks,
+        pageNumber: r.pageNumber ?? null,
       },
       score: 1 - r.distance / 2,
     }));

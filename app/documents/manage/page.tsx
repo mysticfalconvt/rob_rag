@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import ExportLibrarySection from "@/components/documents/ExportLibrarySection";
 import {
   EmailImportSection,
   WatchFolderSection,
@@ -1344,6 +1345,7 @@ export default function ManageDocumentsPage() {
       {isAdmin && <EmailImportSection />}
       {isAdmin && <PaperlessSection />}
       {isAdmin && <LegacySection />}
+      {isAdmin && <ExportLibrarySection />}
       <TagCleanupSection />
       <DuplicatesSection />
       {isAdmin && <LearningSection />}

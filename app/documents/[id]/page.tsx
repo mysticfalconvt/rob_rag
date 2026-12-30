@@ -3,6 +3,9 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import PageTextView, {
+  pageAnchorId,
+} from "@/components/documents/PageTextView";
 import {
   type DocumentDetail,
   fetchJson,
@@ -64,6 +67,19 @@ export default function DocumentDetailPage() {
   const [reocrTarget, setReocrTarget] = useState<number | "all" | null>(null);
   const [reocrNote, setReocrNote] = useState("");
   const [reocrRetag, setReocrRetag] = useState(false);
+  // Citation deep links: ?page=N (scroll to a page) and ?q= (highlight text)
+  const [focus, setFocus] = useState<{
+    page: number | null;
+    q: string | null;
+  }>({ page: null, q: null });
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search);
+    const page = Number(p.get("page"));
+    setFocus({
+      page: Number.isInteger(page) && page > 0 ? page : null,
+      q: p.get("q")?.trim() || null,
+    });
+  }, []);
 
   const load = useCallback(
     async (resetForm = false) => {
@@ -116,6 +132,20 @@ export default function DocumentDetailPage() {
       setViewMode("text");
     }
   }, [doc]);
+
+  // A citation link opens the Text view (to highlight the passage), or the
+  // page images when only a page was given
+  const hasDoc = Boolean(doc);
+  const hasImages = Boolean(doc?.pages.some((p) => p.imageUrl));
+  useEffect(() => {
+    if (!hasDoc || (!focus.page && !focus.q)) return;
+    setViewMode(!focus.q && hasImages ? "pages" : "text");
+  }, [hasDoc, hasImages, focus]);
+  useEffect(() => {
+    if (viewMode !== "pages" || !focus.page) return;
+    const el = document.getElementById(pageAnchorId(focus.page));
+    el?.scrollIntoView({ block: "start" });
+  }, [viewMode, focus.page]);
 
   const dirty = useMemo(() => {
     if (!doc || !form) return false;
@@ -563,6 +593,7 @@ export default function DocumentDetailPage() {
                   // biome-ignore lint/performance/noImgElement: authenticated API image
                   <img
                     key={p.pageNumber}
+                    id={pageAnchorId(p.pageNumber)}
                     src={p.imageUrl!}
                     alt={`Page ${p.pageNumber}`}
                     loading="lazy"
@@ -571,52 +602,45 @@ export default function DocumentDetailPage() {
             </div>
           )}
           {viewMode === "text" && (
-            <div>
-              {doc.pages.length === 0 && (
-                <div className={styles.empty}>No text extracted yet.</div>
-              )}
-              {canReocr && doc.pages.length > 1 && (
-                <div className={styles.reocrBar}>
+            <PageTextView
+              pages={doc.pages}
+              focusPage={focus.page}
+              query={focus.q}
+              openPage={typeof reocrTarget === "number" ? reocrTarget : null}
+              header={
+                <>
+                  {canReocr && doc.pages.length > 1 && (
+                    <div className={styles.reocrBar}>
+                      <button
+                        type="button"
+                        className={`${styles.button} ${styles.small}`}
+                        disabled={busy}
+                        onClick={() => setReocrTarget("all")}
+                      >
+                        <i className="fas fa-eye" /> Re-OCR all pages
+                      </button>
+                    </div>
+                  )}
+                  {reocrTarget === "all" && reocrForm}
+                </>
+              }
+              pageActions={(p) =>
+                canReocr ? (
                   <button
                     type="button"
-                    className={`${styles.button} ${styles.small}`}
+                    className={styles.chipButton}
                     disabled={busy}
-                    onClick={() => setReocrTarget("all")}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setReocrTarget(p.pageNumber);
+                    }}
                   >
-                    <i className="fas fa-eye" /> Re-OCR all pages
+                    <i className="fas fa-redo" /> Re-OCR this page
                   </button>
-                </div>
-              )}
-              {reocrTarget === "all" && reocrForm}
-              {doc.pages.map((p) => (
-                <details
-                  key={p.pageNumber}
-                  open={doc.pages.length <= 3 || reocrTarget === p.pageNumber}
-                >
-                  <summary className={styles.muted}>
-                    <span className={styles.pageSummary}>
-                      Page {p.pageNumber}
-                      {p.ocrMethod ? ` · ${p.ocrMethod}` : ""}
-                      {canReocr && (
-                        <button
-                          type="button"
-                          className={styles.chipButton}
-                          disabled={busy}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            setReocrTarget(p.pageNumber);
-                          }}
-                        >
-                          <i className="fas fa-redo" /> Re-OCR this page
-                        </button>
-                      )}
-                    </span>
-                  </summary>
-                  {reocrTarget === p.pageNumber && reocrForm}
-                  <pre className={styles.pageText}>{p.text || "(no text)"}</pre>
-                </details>
-              ))}
-            </div>
+                ) : null
+              }
+              pageExtra={(p) => (reocrTarget === p.pageNumber ? reocrForm : null)}
+            />
           )}
         </div>
 
