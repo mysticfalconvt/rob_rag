@@ -87,6 +87,11 @@ export async function POST(req: NextRequest) {
             onEvent: (event) => send(controller, event),
           });
 
+          // Memory/skill saves the agent proposed: the user approves them
+          // on the save card (nothing is written until then).
+          for (const draft of result.saveProposals) {
+            send(controller, { type: "save_proposal", draft });
+          }
           send(controller, {
             type: "sources",
             sources: result.sources,
