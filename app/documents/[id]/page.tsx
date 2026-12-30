@@ -280,7 +280,7 @@ export default function DocumentDetailPage() {
           <a
             href={`${doc.fileUrl}?download=1`}
             className={styles.button}
-            download={doc.originalFilename}
+            download
           >
             <i className="fas fa-download" /> Download
           </a>

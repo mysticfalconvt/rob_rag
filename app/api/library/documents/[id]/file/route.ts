@@ -30,8 +30,15 @@ export async function GET(
   try {
     const obj = await getObjectStream(doc.storageKey, range);
     const ext = doc.storageKey.split(".").pop();
-    const filename =
-      doc.originalFilename || `${doc.title.replace(/[^\w .-]+/g, "_")}.${ext}`;
+    // Name downloads after the (tagged) title, not "scan_0042.pdf"
+    const safeTitle = doc.title
+      .replace(/[\\/:*?"<>|]+/g, "-")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 150);
+    const filename = safeTitle
+      ? `${safeTitle}.${ext}`
+      : doc.originalFilename || `document.${ext}`;
     const disposition =
       req.nextUrl.searchParams.get("download") === "1"
         ? "attachment"
