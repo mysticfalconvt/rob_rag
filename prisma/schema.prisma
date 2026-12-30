@@ -287,6 +287,10 @@ model GoodreadsBook {
   pages             Int?
   yearPublished     Int?
   readCount         Int                    @default(1)
+  /// Read at least once before its earliest recorded date (an undated first
+  /// read). Set by hand on the Books page or when a dateless read book gets
+  /// a date; readCount itself is unreliable after the RSS era.
+  readBeforeDates   Boolean                @default(false)
   imageUrl          String?
   embedding         Unsupported("vector")?
   embeddingVersion  Int?                   @default(1)
