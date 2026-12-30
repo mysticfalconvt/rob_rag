@@ -261,8 +261,8 @@ export class GoodreadsPlugin implements DataSourcePlugin {
 
   async scan(options?: any): Promise<ScanResult> {
     try {
-      const { indexGoodreadsBooks, parseGoodreadsRSS, importBooksForUser } =
-        await import("../goodreads");
+      const { indexGoodreadsBooks } = await import("../goodreads");
+      const { syncGoodreadsUser } = await import("../goodreadsWidget");
 
       let totalSynced = 0;
       let goodreadsCount = 0;
@@ -283,30 +283,15 @@ export class GoodreadsPlugin implements DataSourcePlugin {
         if (user.goodreadsSources) {
           const source = user.goodreadsSources;
           try {
-            console.log(`[GoodreadsPlugin] Syncing RSS feed for ${user.name}`);
-            const response = await fetch(source.rssFeedUrl);
-            if (response.ok) {
-              const rssContent = await response.text();
-              const books = await parseGoodreadsRSS(rssContent);
-              const syncResult = await importBooksForUser(user.id, books);
-              totalSynced += syncResult.created + syncResult.updated;
-              console.log(
-                `[GoodreadsPlugin] Synced ${books.length} books for ${user.name} (${syncResult.created} new, ${syncResult.updated} updated)`,
-              );
-
-              // Update last synced time
-              await prisma.goodreadsSource.update({
-                where: { id: source.id },
-                data: { lastSyncedAt: new Date() },
-              });
-            } else {
-              console.warn(
-                `[GoodreadsPlugin] Failed to fetch RSS feed for ${user.name}: ${response.status}`,
-              );
-            }
+            console.log(`[GoodreadsPlugin] Syncing Goodreads for ${user.name}`);
+            const syncResult = await syncGoodreadsUser(user.id);
+            totalSynced += syncResult.created + syncResult.updated;
+            console.log(
+              `[GoodreadsPlugin] Synced ${syncResult.fetched} recent books for ${user.name} (${syncResult.created} new, ${syncResult.updated} updated)`,
+            );
           } catch (error) {
             console.error(
-              `[GoodreadsPlugin] Error syncing RSS for ${user.name}:`,
+              `[GoodreadsPlugin] Error syncing Goodreads for ${user.name}:`,
               error,
             );
           }

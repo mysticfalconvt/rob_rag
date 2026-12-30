@@ -1,7 +1,7 @@
 import prisma from "./prisma";
 import { syncCalendarEvents, indexCalendarEvents } from "./googleCalendar";
 import { scanPaperlessDocuments, cleanupStaleFileIndexes } from "./indexer";
-import { parseGoodreadsRSS, importBooksForUser, indexGoodreadsBooks } from "./goodreads";
+import { syncGoodreadsUser } from "./goodreadsWidget";
 import { refreshGmailTokens } from "./email/gmailProvider";
 import { EmailAccountData } from "./email/types";
 
@@ -55,24 +55,12 @@ export async function syncAllDataSources(): Promise<SyncResult> {
     for (const user of users) {
       if (user.goodreadsSources) {
         try {
-          const response = await fetch(user.goodreadsSources.rssFeedUrl);
-          if (response.ok) {
-            const rssContent = await response.text();
-            const books = await parseGoodreadsRSS(rssContent);
-            await importBooksForUser(user.id, books);
-
-            // Update last synced
-            await prisma.goodreadsSource.update({
-              where: { id: user.goodreadsSources.id },
-              data: { lastSyncedAt: new Date() },
-            });
-
-            // Index books for this user
-            const indexed = await indexGoodreadsBooks(user.id);
-            totalIndexed += indexed;
-          }
+          const r = await syncGoodreadsUser(user.id);
+          totalIndexed += r.indexed;
         } catch (error) {
-          console.error(`[Sync All] Error syncing Goodreads for ${user.name}:`, error);
+          const msg = error instanceof Error ? error.message : String(error);
+          console.error(`[Sync All] Error syncing Goodreads for ${user.name}:`, msg);
+          errors.push(`Goodreads (${user.name}): ${msg}`);
         }
       }
     }

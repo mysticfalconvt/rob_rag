@@ -1,11 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/session";
 import prisma from "@/lib/prisma";
-import {
-  parseGoodreadsRSS,
-  importBooksForUser,
-  indexGoodreadsBooks,
-} from "@/lib/goodreads";
+import { syncGoodreadsUser } from "@/lib/goodreadsWidget";
 
 /**
  * Sync all RSS feeds for all users
@@ -14,7 +10,7 @@ import {
 export async function POST(req: NextRequest) {
   try {
     await requireAuth(req);
-    console.log("Starting Goodreads RSS sync for all users...");
+    console.log("Starting Goodreads sync for all users...");
 
     // Get all sources that need syncing
     const sources = await prisma.goodreadsSource.findMany({
@@ -24,46 +20,21 @@ export async function POST(req: NextRequest) {
     });
 
     if (sources.length === 0) {
-      return NextResponse.json({ message: "No RSS feeds configured" });
+      return NextResponse.json({ message: "No Goodreads profiles configured" });
     }
 
     const results = [];
 
     for (const source of sources) {
       try {
-        console.log(`Syncing RSS feed for user: ${source.user.name}`);
+        console.log(`Syncing Goodreads for user: ${source.user.name}`);
 
-        // Fetch RSS feed
-        const response = await fetch(source.rssFeedUrl);
-        if (!response.ok) {
-          console.error(
-            `Failed to fetch RSS feed for ${source.user.name}: ${response.status}`,
-          );
-          results.push({
-            userId: source.userId,
-            userName: source.user.name,
-            success: false,
-            error: `HTTP ${response.status}`,
-          });
-          continue;
-        }
-
-        const rssContent = await response.text();
-
-        // Parse RSS
-        const books = await parseGoodreadsRSS(rssContent);
-
-        // Import books
-        const importResult = await importBooksForUser(source.userId, books);
-
-        // Generate RAG chunks
-        const indexedCount = await indexGoodreadsBooks(source.userId);
-
-        // Update last synced time
-        await prisma.goodreadsSource.update({
-          where: { id: source.id },
-          data: { lastSyncedAt: new Date() },
-        });
+        const syncResult = await syncGoodreadsUser(source.userId);
+        const importResult = {
+          created: syncResult.created,
+          updated: syncResult.updated,
+        };
+        const indexedCount = syncResult.indexed;
 
         results.push({
           userId: source.userId,
@@ -77,7 +48,7 @@ export async function POST(req: NextRequest) {
           `✅ Synced ${source.user.name}: Created ${importResult.created}, Updated ${importResult.updated}`,
         );
       } catch (error) {
-        console.error(`Error syncing RSS for user ${source.user.name}:`, error);
+        console.error(`Error syncing Goodreads for user ${source.user.name}:`, error);
         results.push({
           userId: source.userId,
           userName: source.user.name,

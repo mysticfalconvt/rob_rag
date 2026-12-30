@@ -470,14 +470,15 @@ export default function ConfigPage() {
       });
 
       if (res.ok) {
-        alert("✅ RSS feed saved!");
+        alert("✅ Goodreads profile saved!");
         await fetchUsers();
       } else {
-        alert("❌ Failed to save RSS feed");
+        const data = await res.json().catch(() => ({}));
+        alert(`❌ Failed to save: ${data.error || res.status}`);
       }
     } catch (error) {
-      console.error("Error saving RSS feed:", error);
-      alert("❌ Failed to save RSS feed");
+      console.error("Error saving Goodreads profile:", error);
+      alert("❌ Failed to save Goodreads profile");
     }
   };
 
@@ -492,7 +493,7 @@ export default function ConfigPage() {
       if (res.ok) {
         const data = await res.json();
         alert(
-          `✅ Sync complete! Created: ${data.created}, Updated: ${data.updated}`,
+          `✅ Sync complete! Checked ${data.fetched} recent books. New: ${data.created}, updated: ${data.updated}`,
         );
         await fetchUsers();
       } else {
@@ -500,8 +501,8 @@ export default function ConfigPage() {
         alert(`❌ Sync failed: ${error.details || error.error}`);
       }
     } catch (error) {
-      console.error("Error syncing RSS:", error);
-      alert("❌ Failed to sync RSS feed");
+      console.error("Error syncing Goodreads:", error);
+      alert("❌ Failed to sync Goodreads");
     }
   };
 

@@ -1,14 +1,29 @@
-import { NextResponse } from "next/server";
+import { type NextRequest, NextResponse } from "next/server";
+import { goodreadsProfileId } from "@/lib/goodreadsWidget";
 import prisma from "@/lib/prisma";
-import { parseGoodreadsRSS, importBooksForUser } from "@/lib/goodreads";
+import { requireAuth } from "@/lib/session";
 
-export async function POST(req: Request) {
+/**
+ * Configure a user's Goodreads source. Goodreads retired RSS feeds, so this now
+ * stores a profile URL (an old RSS URL still works: only the user id is used).
+ */
+export async function POST(req: NextRequest) {
   try {
+    await requireAuth(req);
     const { userId, rssFeedUrl } = await req.json();
 
     if (!userId || !rssFeedUrl) {
       return NextResponse.json(
-        { error: "User ID and RSS feed URL are required" },
+        { error: "User ID and Goodreads profile URL are required" },
+        { status: 400 },
+      );
+    }
+    if (!goodreadsProfileId(String(rssFeedUrl))) {
+      return NextResponse.json(
+        {
+          error:
+            "No Goodreads user id found. Paste your profile URL, e.g. https://www.goodreads.com/user/show/123456-name",
+        },
         { status: 400 },
       );
     }
@@ -37,7 +52,10 @@ export async function POST(req: Request) {
 
     return NextResponse.json(source);
   } catch (error) {
-    console.error("Error configuring RSS feed:", error);
+    if (error instanceof Error && error.message === "Unauthorized") {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    console.error("Error configuring Goodreads source:", error);
     return NextResponse.json(
       { error: "Internal Server Error" },
       { status: 500 },
@@ -45,8 +63,9 @@ export async function POST(req: Request) {
   }
 }
 
-export async function GET(req: Request) {
+export async function GET(req: NextRequest) {
   try {
+    await requireAuth(req);
     const { searchParams } = new URL(req.url);
     const userId = searchParams.get("userId");
 
@@ -63,7 +82,10 @@ export async function GET(req: Request) {
 
     return NextResponse.json(source);
   } catch (error) {
-    console.error("Error fetching RSS source:", error);
+    if (error instanceof Error && error.message === "Unauthorized") {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    console.error("Error fetching Goodreads source:", error);
     return NextResponse.json(
       { error: "Internal Server Error" },
       { status: 500 },

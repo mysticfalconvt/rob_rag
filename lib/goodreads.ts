@@ -144,7 +144,7 @@ export async function importBooksForUser(
   let updated = 0;
 
   for (const book of books) {
-    const existing = await prisma.goodreadsBook.findUnique({
+    let existing = await prisma.goodreadsBook.findUnique({
       where: {
         userId_goodreadsBookId: {
           userId,
@@ -152,6 +152,17 @@ export async function importBooksForUser(
         },
       },
     });
+    // The shelf-widget sync creates books without a real Goodreads id when
+    // the cover has none ("review-<id>"); adopt them instead of duplicating
+    if (!existing && book.title) {
+      existing = await prisma.goodreadsBook.findFirst({
+        where: {
+          userId,
+          goodreadsBookId: { startsWith: "review-" },
+          title: { equals: book.title, mode: "insensitive" },
+        },
+      });
+    }
 
     if (existing) {
       // Parse existing read dates
@@ -175,9 +186,13 @@ export async function importBooksForUser(
       let updatedReadCount = existing.readCount;
 
       if (isNewRead && newDateStr) {
-        // Add new date and increment count
         updatedDates = [...existingDates, newDateStr].sort(); // Sort chronologically
-        updatedReadCount = existing.readCount + 1;
+        // The first known date is not a re-read (books from the shelf-widget
+        // sync start without dates); take the export's own read count then
+        updatedReadCount =
+          existingDates.length === 0
+            ? Math.max(book.readCount || 1, existing.readCount)
+            : existing.readCount + 1;
       }
 
       const updateData = {
@@ -336,8 +351,20 @@ export async function indexGoodreadsBooks(userId: string, onlyNew: boolean = tru
 export function generateBookChunk(userName: string, book: any): string {
   const parts: string[] = [];
 
-  // Basic info
-  parts.push(`${userName} read "${book.title}" by ${book.author}`);
+  // Basic info (the verb follows the exclusive shelf)
+  let shelfList: string[] = [];
+  try {
+    const parsed = book.shelves ? JSON.parse(book.shelves) : [];
+    if (Array.isArray(parsed)) shelfList = parsed;
+  } catch {
+    // comma-separated legacy value; handled below
+  }
+  const verb = shelfList.includes("to-read")
+    ? "wants to read"
+    : shelfList.includes("currently-reading")
+      ? "is currently reading"
+      : "read";
+  parts.push(`${userName} ${verb} "${book.title}" by ${book.author}`);
 
   // Reading dates - handle multiple reads
   let readDates: string[] = [];
@@ -352,6 +379,14 @@ export function generateBookChunk(userName: string, book: any): string {
     }
   } else if (book.dateRead) {
     readDates = [new Date(book.dateRead).toISOString()];
+  }
+
+  if (readDates.length === 0 && verb === "read" && book.dateAdded) {
+    const added = new Date(book.dateAdded).toLocaleDateString("en-US", {
+      month: "long",
+      year: "numeric",
+    });
+    parts.push(`(marked read around ${added})`);
   }
 
   if (readDates.length > 0) {
