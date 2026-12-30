@@ -10,6 +10,7 @@ import {
   type LibraryDocument,
   type Vocabulary,
 } from "@/components/documents/types";
+import UpcomingPanel from "@/components/documents/UpcomingPanel";
 import UploadPanel from "@/components/documents/UploadPanel";
 import styles from "./documents.module.css";
 
@@ -311,6 +312,8 @@ export default function DocumentsPage() {
       </div>
 
       <UploadPanel onUploaded={() => load()} />
+
+      <UpcomingPanel />
 
       <div className={styles.tabs}>
         <button

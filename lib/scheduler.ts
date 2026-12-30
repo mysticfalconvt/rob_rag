@@ -58,8 +58,14 @@ class BackgroundScheduler {
       }, 10000); // 10 second delay to ensure app is fully started
     }
 
-    // Run immediately on start
-    this.checkScheduledTasks();
+    // Create default tasks (document reminders, weekly digest) once, then run
+    // immediately on start
+    import("./defaultTasks")
+      .then(({ ensureDefaultScheduledTasks }) => ensureDefaultScheduledTasks())
+      .catch((error) =>
+        console.error("[Scheduler] Failed to create default tasks:", error),
+      )
+      .finally(() => this.checkScheduledTasks());
 
     // Then run periodically
     state.intervalId = setInterval(() => {
