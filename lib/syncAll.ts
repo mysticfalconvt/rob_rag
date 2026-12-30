@@ -2,6 +2,8 @@ import prisma from "./prisma";
 import { syncCalendarEvents, indexCalendarEvents } from "./googleCalendar";
 import { cleanupStaleFileIndexes } from "./indexer";
 import { PAPERLESS_IMPORT_JOB } from "./documents/paperlessImport";
+import { EMAIL_IMPORT_JOB } from "./documents/emailImport";
+import { WATCH_FOLDER_JOB } from "./documents/watchFolder";
 import { enqueueJob } from "./jobs/queue";
 import { isStorageConfigured } from "./storage";
 import { syncGoodreadsUser } from "./goodreadsWidget";
@@ -13,6 +15,36 @@ interface SyncResult {
   goodreads: number;
   paperlessImportStarted: boolean;
   staleFilesRemoved: number;
+  emailImportStarted?: boolean;
+  watchFolderScanStarted?: boolean;
+}
+
+/** Queue the library's email import and watch-folder scan, when set up. */
+async function startLibraryIngest(): Promise<{
+  email: boolean;
+  folder: boolean;
+}> {
+  const [emailAccounts, settings] = await Promise.all([
+    prisma.emailAccount.count({
+      where: { enabled: true, libraryImportEnabled: true },
+    }),
+    prisma.settings.findFirst({ select: { watchFolderEnabled: true } }),
+  ]);
+  const out = { email: false, folder: false };
+  const wanted = emailAccounts > 0 || Boolean(settings?.watchFolderEnabled);
+  if (wanted && !isStorageConfigured()) {
+    throw new Error("Document storage (S3) is not configured");
+  }
+  const once = { maxAttempts: 1 };
+  if (emailAccounts > 0) {
+    await enqueueJob(EMAIL_IMPORT_JOB, {}, { ...once, dedupeKey: EMAIL_IMPORT_JOB });
+    out.email = true;
+  }
+  if (settings?.watchFolderEnabled) {
+    await enqueueJob(WATCH_FOLDER_JOB, {}, { ...once, dedupeKey: WATCH_FOLDER_JOB });
+    out.folder = true;
+  }
+  return out;
 }
 
 /**
@@ -118,6 +150,17 @@ export async function syncAllDataSources(): Promise<SyncResult> {
     const errorMsg = error instanceof Error ? error.message : "Unknown error";
     console.error("[Sync All] Paperless import failed to start:", errorMsg);
     errors.push(`Paperless: ${errorMsg}`);
+  }
+
+  // 3b. Library "email in" and watch folder
+  try {
+    const started = await startLibraryIngest();
+    result.emailImportStarted = started.email;
+    result.watchFolderScanStarted = started.folder;
+  } catch (error) {
+    const errorMsg = error instanceof Error ? error.message : "Unknown error";
+    console.error("[Sync All] Library email/folder import failed:", errorMsg);
+    errors.push(`Library import: ${errorMsg}`);
   }
 
   // 4. Refresh Gmail tokens (keeps tokens fresh for on-demand queries)

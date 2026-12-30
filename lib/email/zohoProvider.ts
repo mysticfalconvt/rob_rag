@@ -4,8 +4,15 @@
  * Short-lived connections: connect per-request, disconnect after
  */
 
-import { ImapFlow } from "imapflow";
-import { EmailAccountData, EmailMessage, EmailProvider, EmailSearchParams } from "./types";
+import { ImapFlow, type SearchObject } from "imapflow";
+import {
+  EmailAccountData,
+  EmailImportCandidate,
+  EmailImportQuery,
+  EmailMessage,
+  EmailProvider,
+  EmailSearchParams,
+} from "./types";
 import { simpleParser } from "mailparser";
 
 export function createZohoProvider(account: EmailAccountData): EmailProvider {
@@ -18,7 +25,10 @@ export function createZohoProvider(account: EmailAccountData): EmailProvider {
 
   const OPERATION_TIMEOUT_MS = 20_000; // 20 seconds for the entire operation
 
-  async function withConnection<T>(fn: (client: ImapFlow) => Promise<T>): Promise<T> {
+  async function withConnection<T>(
+    fn: (client: ImapFlow) => Promise<T>,
+    timeoutMs = OPERATION_TIMEOUT_MS,
+  ): Promise<T> {
     const client = new ImapFlow({
       host,
       port,
@@ -47,9 +57,9 @@ export function createZohoProvider(account: EmailAccountData): EmailProvider {
         // Force-close the client when we timeout
         try { client.close(); } catch { /* ignore */ }
         reject(new Error(
-          `IMAP operation timed out after ${OPERATION_TIMEOUT_MS / 1000}s for ${account.email}`
+          `IMAP operation timed out after ${timeoutMs / 1000}s for ${account.email}`
         ));
-      }, OPERATION_TIMEOUT_MS);
+      }, timeoutMs);
     });
 
     const operationPromise = (async () => {
@@ -248,6 +258,128 @@ export function createZohoProvider(account: EmailAccountData): EmailProvider {
 
     async disconnect(): Promise<void> {
       // No persistent connection to clean up
+    },
+
+    async listImportCandidates(
+      query: EmailImportQuery,
+    ): Promise<EmailImportCandidate[]> {
+      const sources: Array<{ mailbox: string; criteria: SearchObject }> = [];
+      if (query.folder?.trim()) {
+        sources.push({ mailbox: query.folder.trim(), criteria: { all: true } });
+      }
+      if (query.toAddress?.trim()) {
+        sources.push({
+          mailbox: "INBOX",
+          criteria: { to: query.toAddress.trim() },
+        });
+      }
+      if (sources.length === 0) {
+        throw new Error("Set a folder or a plus-address to import from");
+      }
+      const limit = query.limit || 50;
+      return withConnection(async (client) => {
+        const out: EmailImportCandidate[] = [];
+        const seen = new Set<string>();
+        for (const { mailbox, criteria } of sources) {
+          const lock = await client.getMailboxLock(mailbox);
+          try {
+            const box = client.mailbox;
+            const uidValidity = box ? String(box.uidValidity) : "";
+            const found = (await client.search(criteria, { uid: true })) || [];
+            const uids = found.slice(-limit);
+            if (uids.length === 0) continue;
+            for await (const msg of client.fetch(
+              uids.join(","),
+              { envelope: true, bodyStructure: true, uid: true },
+              { uid: true },
+            )) {
+              const parts = msg.bodyStructure?.childNodes?.length ?? 0;
+              if (query.attachmentsOnly && parts < 2) continue;
+              const env = msg.envelope;
+              const stableId =
+                env?.messageId || `${mailbox}:${uidValidity}:${msg.uid}`;
+              if (seen.has(stableId)) continue;
+              seen.add(stableId);
+              const sender = env?.from?.[0];
+              out.push({
+                id: String(msg.uid),
+                stableId,
+                mailbox,
+                subject: env?.subject || "(no subject)",
+                from: sender
+                  ? `${sender.name || ""} <${sender.address || ""}>`.trim()
+                  : "unknown",
+                date: env?.date ? new Date(env.date) : new Date(),
+              });
+            }
+          } finally {
+            lock.release();
+          }
+        }
+        return out;
+      }, 60_000);
+    },
+
+    async fetchForImport(candidate: EmailImportCandidate) {
+      return withConnection(async (client) => {
+        const lock = await client.getMailboxLock(candidate.mailbox || "INBOX");
+        try {
+          const download = await client.download(candidate.id, undefined, {
+            uid: true,
+          });
+          if (!download) throw new Error(`Message ${candidate.id} not found`);
+          const chunks: Buffer[] = [];
+          for await (const chunk of download.content) {
+            chunks.push(Buffer.from(chunk));
+          }
+          const parsed = await simpleParser(Buffer.concat(chunks));
+          const html = typeof parsed.html === "string" ? parsed.html : "";
+          return {
+            subject: parsed.subject || candidate.subject,
+            from: parsed.from?.text || candidate.from,
+            date: parsed.date || candidate.date,
+            text:
+              parsed.text?.trim() ||
+              html
+                .replace(/<[^>]+>/g, " ")
+                .replace(/\s+/g, " ")
+                .trim(),
+            attachments: (parsed.attachments || []).map((a, index) => ({
+              index,
+              filename: a.filename || `attachment-${index + 1}`,
+              mimeType: a.contentType || "application/octet-stream",
+              content: a.content,
+              inline: a.contentDisposition === "inline",
+            })),
+          };
+        } finally {
+          lock.release();
+        }
+      }, 120_000);
+    },
+
+    async markImported(
+      candidate: EmailImportCandidate,
+      _query: EmailImportQuery,
+      target: string,
+    ) {
+      return withConnection(async (client) => {
+        const folder = target.trim();
+        try {
+          await client.mailboxCreate(folder);
+        } catch {
+          // Already exists
+        }
+        const lock = await client.getMailboxLock(candidate.mailbox || "INBOX");
+        try {
+          const moved = await client.messageMove(candidate.id, folder, {
+            uid: true,
+          });
+          return Boolean(moved);
+        } finally {
+          lock.release();
+        }
+      });
     },
   };
 

@@ -3,6 +3,10 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import {
+  EmailImportSection,
+  WatchFolderSection,
+} from "@/components/documents/LibraryIngestSettings";
+import {
   fetchJson,
   type LibraryDocument,
   type Vocabulary,
@@ -1336,6 +1340,8 @@ export default function ManageDocumentsPage() {
       {isAdmin && settings && (
         <SettingsSection settings={settings} onChange={loadSettings} />
       )}
+      {isAdmin && <WatchFolderSection />}
+      {isAdmin && <EmailImportSection />}
       {isAdmin && <PaperlessSection />}
       {isAdmin && <LegacySection />}
       <TagCleanupSection />

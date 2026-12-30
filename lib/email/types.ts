@@ -55,6 +55,65 @@ export interface EmailProvider {
 
   /** Disconnect / cleanup */
   disconnect(): Promise<void>;
+
+  /**
+   * Document library import ("email in"). Optional: a provider without these
+   * cannot feed the library.
+   */
+  listImportCandidates?(
+    query: EmailImportQuery,
+  ): Promise<EmailImportCandidate[]>;
+  fetchForImport?(
+    candidate: EmailImportCandidate,
+    query: EmailImportQuery,
+  ): Promise<EmailImportContent>;
+  /** Label (Gmail) or move (IMAP) a processed message. */
+  markImported?(
+    candidate: EmailImportCandidate,
+    query: EmailImportQuery,
+    target: string,
+  ): Promise<boolean>;
+}
+
+/** Which messages feed the library: a folder/label, a plus-address, or both. */
+export interface EmailImportQuery {
+  folder?: string | null;
+  toAddress?: string | null;
+  /** Skip messages already carrying this label (Gmail) */
+  excludeLabel?: string | null;
+  /** Only messages with attachments */
+  attachmentsOnly?: boolean;
+  limit?: number;
+}
+
+export interface EmailImportCandidate {
+  /** Provider id used to fetch the message (Gmail id, IMAP UID) */
+  id: string;
+  /** Stable id for "already imported" bookkeeping (Gmail id, RFC Message-ID) */
+  stableId: string;
+  /** IMAP mailbox the message was found in */
+  mailbox?: string;
+  subject: string;
+  from: string;
+  date: Date;
+}
+
+export interface EmailAttachmentData {
+  /** Position among the message's attachments (stable for a given message) */
+  index: number;
+  filename: string;
+  mimeType: string;
+  content: Buffer;
+  /** Content-Disposition inline (e.g. signature logos) */
+  inline?: boolean;
+}
+
+export interface EmailImportContent {
+  subject: string;
+  from: string;
+  date: Date;
+  text: string;
+  attachments: EmailAttachmentData[];
 }
 
 export interface EmailAccountData {

@@ -87,10 +87,40 @@ class BackgroundScheduler {
       // Check if daily sync is due
       await this.checkDailySync();
 
+      // Library watch folder (every ~10 minutes)
+      await this.checkWatchFolder();
+
       // Check for due ScheduledTask records (Matrix reminders only)
       await this.executeScheduledTasks();
     } catch (error) {
       console.error("[Scheduler] Error running scheduled tasks:", error);
+    }
+  }
+
+  /**
+   * Queue a scan of the document-library watch folder every ~10 minutes.
+   * The job's dedupe key keeps a second scheduler instance from doubling it.
+   */
+  private async checkWatchFolder() {
+    try {
+      const settings = await prisma.settings.findUnique({
+        where: { id: "singleton" },
+        select: { watchFolderEnabled: true, watchFolderLastRun: true },
+      });
+      if (!settings?.watchFolderEnabled) return;
+      const { WATCH_FOLDER_INTERVAL_MS, WATCH_FOLDER_JOB } = await import(
+        "./documents/watchFolder"
+      );
+      const last = settings.watchFolderLastRun?.getTime() ?? 0;
+      if (Date.now() - last < WATCH_FOLDER_INTERVAL_MS) return;
+      const { enqueueJob } = await import("./jobs/queue");
+      await enqueueJob(
+        WATCH_FOLDER_JOB,
+        {},
+        { dedupeKey: WATCH_FOLDER_JOB, maxAttempts: 1 },
+      );
+    } catch (error) {
+      console.error("[Scheduler] Watch folder check failed:", error);
     }
   }
 
