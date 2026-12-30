@@ -206,6 +206,12 @@ model Settings {
   householdAddress        String? // Helps the tagger tell who a document is for
   ocrImageMaxEdge         Int       @default(2000) // Long edge (px) of page images sent to the vision model
   ocrAlwaysVision         Boolean   @default(false) // Ignore PDF text layers and always run vision OCR
+  // Watch folder: new files dropped here are imported (lib/documents/watchFolder.ts)
+  watchFolderEnabled      Boolean   @default(false)
+  watchFolderPath         String? // Absolute, or relative to DOCUMENTS_FOLDER_PATH; null = "Scans Inbox"
+  watchFolderMoveImported Boolean   @default(true) // Move imported files into an "Imported" subfolder
+  watchFolderLastRun      DateTime?
+  watchFolderLastResult   Json?
   createdAt               DateTime  @default(now())
   updatedAt               DateTime  @updatedAt
 }
@@ -438,9 +444,21 @@ model EmailAccount {
   lastConnected   DateTime?
   connectionError String?
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  user      AuthUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Document library import ("email in"): attachments of matching messages
+  // become library documents (lib/documents/emailImport.ts)
+  libraryImportEnabled    Boolean   @default(false)
+  libraryImportFolder     String? // Gmail label or IMAP folder, e.g. "RobRAG"
+  libraryImportAlias      String? // Plus-address, e.g. "rob+docs@example.com"
+  libraryImportBody       Boolean   @default(false) // Import the body when there are no attachments
+  libraryImportMark       Boolean   @default(false) // Label (Gmail) / move (IMAP) processed messages
+  libraryImportMarkFolder String?   @default("RobRAG/Imported")
+  libraryImportLastRun    DateTime?
+  libraryImportLastResult Json?
+
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+  user          AuthUser            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  importRecords EmailImportRecord[]
 
   @@unique([userId, email])
   @@index([userId])
@@ -540,7 +558,7 @@ model Document {
   statusMessage    String?
   ocrMethod        String? // text_layer | vision | mixed | plain_text
   ocrModel         String?
-  source           String // upload | camera | paperless | legacy | email
+  source           String // upload | camera | paperless | legacy | email | folder
   sourceRef        String? // Reference in the source system, e.g. "paperless:123"
   documentDate     DateTime? @db.Date // Date written on the document
   dateConfidence   String? // high | medium | low
@@ -650,6 +668,27 @@ model DocumentTagAssignment {
 }
 
 // Durable background jobs (survive restarts). Claimed with FOR UPDATE SKIP LOCKED.
+// Email messages already handled by the library email import, so each
+// message (and each attachment) is imported once.
+model EmailImportRecord {
+  id          String   @id @default(uuid())
+  accountId   String
+  messageId   String // Stable id: Gmail message id, or RFC Message-ID for IMAP
+  subject     String?
+  sender      String?
+  status      String // done | error | skipped
+  documentIds String[] @default([])
+  error       String?
+  marked      Boolean  @default(false) // Labeled / moved in the mailbox
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  account EmailAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, messageId])
+  @@index([status])
+}
+
 model Job {
   id          String    @id @default(uuid())
   type        String

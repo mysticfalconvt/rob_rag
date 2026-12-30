@@ -5,7 +5,15 @@
 
 import { google, gmail_v1 } from "googleapis";
 import prisma from "../prisma";
-import { EmailAccountData, EmailMessage, EmailProvider, EmailSearchParams } from "./types";
+import {
+  EmailAccountData,
+  EmailAttachmentData,
+  EmailImportCandidate,
+  EmailImportQuery,
+  EmailMessage,
+  EmailProvider,
+  EmailSearchParams,
+} from "./types";
 
 async function getGmailClient(account: EmailAccountData): Promise<gmail_v1.Gmail> {
   const settings = await prisma.settings.findUnique({
@@ -120,6 +128,45 @@ function decodeBody(payload: gmail_v1.Schema$MessagePart | undefined): string {
   return "";
 }
 
+/** Gmail search syntax for a label name: spaces and slashes become dashes. */
+function gmailLabelTerm(name: string): string {
+  return `label:${name.trim().replace(/[\s/]+/g, "-")}`;
+}
+
+/** Search query for the library import (exported for tests). */
+export function buildGmailImportQuery(query: EmailImportQuery): string {
+  const sources: string[] = [];
+  if (query.folder?.trim()) sources.push(gmailLabelTerm(query.folder));
+  if (query.toAddress?.trim()) {
+    const a = query.toAddress.trim();
+    sources.push(`to:${a}`, `deliveredto:${a}`);
+  }
+  if (sources.length === 0) {
+    throw new Error("Set a label or a plus-address to import from");
+  }
+  const parts = [sources.length === 1 ? sources[0] : `{${sources.join(" ")}}`];
+  if (query.excludeLabel?.trim()) {
+    parts.push(`-${gmailLabelTerm(query.excludeLabel)}`);
+  }
+  if (query.attachmentsOnly) parts.push("has:attachment");
+  return parts.join(" ");
+}
+
+function htmlToText(html: string): string {
+  return html
+    .replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<br\s*\/?>|<\/(p|div|tr|li|h\d)>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 export function createGmailProvider(account: EmailAccountData): EmailProvider {
   const provider: EmailProvider = {
     async search(params: EmailSearchParams): Promise<EmailMessage[]> {
@@ -220,6 +267,138 @@ export function createGmailProvider(account: EmailAccountData): EmailProvider {
 
     async disconnect(): Promise<void> {
       // No persistent connection
+    },
+
+    async listImportCandidates(
+      query: EmailImportQuery,
+    ): Promise<EmailImportCandidate[]> {
+      const gmail = await getGmailClient(account);
+      const q = buildGmailImportQuery(query);
+      const limit = query.limit || 50;
+      const ids: string[] = [];
+      let pageToken: string | undefined;
+      do {
+        const res = await gmail.users.messages.list({
+          userId: "me",
+          q,
+          maxResults: Math.min(100, limit - ids.length),
+          pageToken,
+        });
+        for (const m of res.data.messages || []) if (m.id) ids.push(m.id);
+        pageToken = res.data.nextPageToken || undefined;
+      } while (pageToken && ids.length < limit);
+
+      const out: EmailImportCandidate[] = [];
+      for (const id of ids) {
+        const msg = await gmail.users.messages.get({
+          userId: "me",
+          id,
+          format: "metadata",
+          metadataHeaders: ["From", "Subject", "Date"],
+        });
+        const email = gmailMessageToEmail(msg.data, account);
+        out.push({
+          id,
+          stableId: id,
+          subject: email.subject,
+          from: email.from,
+          date: email.date,
+        });
+      }
+      return out;
+    },
+
+    async fetchForImport(candidate: EmailImportCandidate) {
+      const gmail = await getGmailClient(account);
+      const msg = await gmail.users.messages.get({
+        userId: "me",
+        id: candidate.id,
+        format: "full",
+      });
+      const email = gmailMessageToEmail(msg.data, account);
+      const attachments: EmailAttachmentData[] = [];
+      let plain = "";
+      let html = "";
+      const walk = async (part: gmail_v1.Schema$MessagePart | undefined) => {
+        if (!part) return;
+        if (part.filename) {
+          let data = part.body?.data;
+          if (!data && part.body?.attachmentId) {
+            const att = await gmail.users.messages.attachments.get({
+              userId: "me",
+              messageId: candidate.id,
+              id: part.body.attachmentId,
+            });
+            data = att.data.data;
+          }
+          const disposition =
+            parseGmailHeaders(part.headers || [])["content-disposition"] || "";
+          if (data) {
+            attachments.push({
+              index: attachments.length,
+              filename: part.filename,
+              mimeType: part.mimeType || "application/octet-stream",
+              content: Buffer.from(data, "base64url"),
+              inline: /^\s*inline/i.test(disposition),
+            });
+          }
+          return;
+        }
+        if (part.mimeType === "text/plain" && part.body?.data && !plain) {
+          plain = Buffer.from(part.body.data, "base64url").toString("utf-8");
+        } else if (part.mimeType === "text/html" && part.body?.data && !html) {
+          html = Buffer.from(part.body.data, "base64url").toString("utf-8");
+        }
+        for (const child of part.parts || []) await walk(child);
+      };
+      await walk(msg.data.payload);
+      return {
+        subject: email.subject,
+        from: email.from,
+        date: email.date,
+        text: plain.trim() || htmlToText(html),
+        attachments,
+      };
+    },
+
+    async markImported(
+      candidate: EmailImportCandidate,
+      query: EmailImportQuery,
+      target: string,
+    ): Promise<boolean> {
+      // Needs the gmail.modify scope (requested by the OAuth login route)
+      const gmail = await getGmailClient(account);
+      const labels =
+        (await gmail.users.labels.list({ userId: "me" })).data.labels || [];
+      const find = (name: string) =>
+        labels.find(
+          (l) => l.name?.toLowerCase() === name.trim().toLowerCase(),
+        );
+      let targetLabel = find(target);
+      if (!targetLabel) {
+        targetLabel = (
+          await gmail.users.labels.create({
+            userId: "me",
+            requestBody: {
+              name: target.trim(),
+              labelListVisibility: "labelShow",
+              messageListVisibility: "show",
+            },
+          })
+        ).data;
+      }
+      // "Move": drop the source label so the message leaves the import label
+      const source = query.folder ? find(query.folder) : undefined;
+      await gmail.users.messages.modify({
+        userId: "me",
+        id: candidate.id,
+        requestBody: {
+          addLabelIds: targetLabel.id ? [targetLabel.id] : [],
+          removeLabelIds:
+            source?.id && source.id !== targetLabel.id ? [source.id] : [],
+        },
+      });
+      return true;
     },
   };
 

@@ -7,6 +7,7 @@ import {
   jsonError,
   serializeDocument,
 } from "@/lib/documents/api";
+import { enhanceDocumentPhoto } from "@/lib/documents/enhance";
 import { readCapturedAt } from "@/lib/documents/extract";
 import { detectFileType } from "@/lib/documents/fileTypes";
 import { ingestDocument, UnsupportedFileError } from "@/lib/documents/ingest";
@@ -103,6 +104,9 @@ export async function GET(req: NextRequest) {
  *   source    "upload" (default) | "camera"
  *   combine   "1" to merge all uploaded images into one multi-page document
  *   capturedAt  optional ISO time (applies to all files), e.g. from the device
+ *   enhance   "1" (camera only) to clean up photos: orient, crop to the page,
+ *             contrast, sharpen (lib/documents/enhance.ts). Falls back to the
+ *             original photo if that fails.
  */
 export async function POST(req: NextRequest) {
   const auth = await authOrResponse(req);
@@ -142,6 +146,32 @@ export async function POST(req: NextRequest) {
     });
   }
 
+  // Camera photos: optional cleanup. EXIF (capture time) is read first,
+  // because the re-encoded image drops it.
+  const enhance = source === "camera" && form.get("enhance") === "1";
+  const exifCaptured: Array<Date | null> = [];
+  if (enhance) {
+    for (const b of buffers) {
+      if (detectFileType(b.buffer, b.name, b.type)?.kind !== "image") {
+        exifCaptured.push(null);
+        continue;
+      }
+      exifCaptured.push(
+        (await readCapturedAt(b.buffer).catch(() => null)) ?? null,
+      );
+      const r = await enhanceDocumentPhoto(b.buffer);
+      if (r.enhanced) {
+        b.buffer = r.buffer;
+        b.type = "image/jpeg";
+        b.name = `${b.name.replace(/\.[^.]+$/, "") || "photo"}.jpg`;
+      } else if (r.error) {
+        console.warn(
+          `[Upload] Photo enhancement failed, keeping original: ${r.error}`,
+        );
+      }
+    }
+  }
+
   const results: Array<{
     filename: string;
     id?: string;
@@ -161,7 +191,9 @@ export async function POST(req: NextRequest) {
     try {
       // Keep the first photo's capture time (EXIF is lost inside the PDF)
       const firstCaptured =
-        capturedAt ?? (await readCapturedAt(buffers[0].buffer)) ?? null;
+        capturedAt ??
+        (enhance ? exifCaptured[0] : await readCapturedAt(buffers[0].buffer)) ??
+        null;
       const pdf = await imagesToPdf(buffers.map((b) => b.buffer));
       const stamp = (firstCaptured ?? new Date())
         .toISOString()
@@ -189,14 +221,17 @@ export async function POST(req: NextRequest) {
       });
     }
   } else {
-    for (const b of buffers) {
+    for (const [i, b] of buffers.entries()) {
       try {
         const { document, duplicate } = await ingestDocument({
           buffer: b.buffer,
           filename: b.name,
           declaredMime: b.type,
           source,
-          capturedAt: capturedAt ?? (source === "camera" ? new Date() : null),
+          capturedAt:
+            capturedAt ??
+            exifCaptured[i] ??
+            (source === "camera" ? new Date() : null),
           uploadedById: auth.user.id,
         });
         results.push({
