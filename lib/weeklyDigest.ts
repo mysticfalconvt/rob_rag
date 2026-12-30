@@ -21,6 +21,8 @@ export interface DigestData {
   /** Most recent first; only a few are shown */
   addedTitles: Array<{ id: string; title: string }>;
   upcoming: ReminderEntry[];
+  /** Unusual bill amounts and missing monthly bills, as Matrix lines */
+  billAnomalies?: string[];
   needsReviewCount: number;
   booksFinished: Array<{
     reader: string;
@@ -69,6 +71,15 @@ export function buildWeeklyDigest(d: DigestData): string {
     }
     sections.push(
       `📅 **Due or expiring in the next 2 weeks:** ${d.upcoming.length}\n${lines.join("\n")}`,
+    );
+  }
+
+  // Bill anomalies (only when there are any)
+  if (d.billAnomalies?.length) {
+    const shown = d.billAnomalies.slice(0, MAX_UPCOMING);
+    const more = d.billAnomalies.length - shown.length;
+    sections.push(
+      `💸 **Bills to check:** ${d.billAnomalies.length}\n${shown.join("\n")}${more > 0 ? `\n- …and ${more} more ([bills](${base}/documents/bills))` : ""}`,
     );
   }
 
@@ -134,6 +145,18 @@ export async function gatherDigestData(
         .then((checks) => checks.filter((c) => c.status !== "ok")),
     ]);
 
+  // Not critical: a failure here must not stop the digest
+  const billAnomalies = await import("./documents/bills")
+    .then(async ({ getBillStats, formatAnomalyLine }) =>
+      (await getBillStats({ recentDays: 14 }, today)).anomalies.map((a) =>
+        formatAnomalyLine(a, process.env.APP_URL ?? null),
+      ),
+    )
+    .catch((error) => {
+      console.warn("[WeeklyDigest] Bill anomalies failed:", error);
+      return [] as string[];
+    });
+
   const byReader = new Map<string, Array<{ title: string; author: string }>>();
   for (const b of books) {
     const list = byReader.get(b.user.name) ?? [];
@@ -146,6 +169,7 @@ export async function gatherDigestData(
     addedCount,
     addedTitles,
     upcoming,
+    billAnomalies,
     needsReviewCount,
     booksFinished: [...byReader].map(([reader, list]) => ({
       reader,

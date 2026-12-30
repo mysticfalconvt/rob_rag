@@ -3,6 +3,10 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import DocumentMoneyPanel from "@/components/documents/DocumentMoneyPanel";
+import DocumentRelations, {
+  SupersededBanner,
+} from "@/components/documents/DocumentRelations";
 import PageTextView, {
   pageAnchorId,
 } from "@/components/documents/PageTextView";
@@ -518,6 +522,7 @@ export default function DocumentDetailPage() {
           </span>
         </div>
       )}
+      <SupersededBanner documentId={doc.id} />
       {doc.status === "ready" && doc.needsReview && (
         <div className={`${styles.banner} ${styles.bannerWarn}`}>
           <i className="fas fa-clipboard-check" />
@@ -830,6 +835,9 @@ export default function DocumentDetailPage() {
               />
             </div>
           </div>
+
+          <DocumentMoneyPanel doc={doc} onChange={() => load()} />
+          <DocumentRelations documentId={doc.id} />
 
           <div className={styles.panel}>
             <h2>File</h2>

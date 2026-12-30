@@ -2,6 +2,8 @@ import { type NextRequest, NextResponse } from "next/server";
 import { authOrResponse, jsonError } from "@/lib/documents/api";
 import {
   getUpcomingReminders,
+  REMINDER_KINDS,
+  type ReminderKind,
   setReminderStatus,
 } from "@/lib/documents/reminders";
 import prisma from "@/lib/prisma";
@@ -31,7 +33,7 @@ export async function GET(req: NextRequest) {
 
 /**
  * POST /api/library/upcoming
- * Body: { documentId, kind: "due" | "expires", date: "YYYY-MM-DD",
+ * Body: { documentId, kind: "due" | "expires" | "warranty", date: "YYYY-MM-DD",
  *         status: "done" | "dismissed" | "active" }
  * Done or dismissed stops further reminders for that document's date.
  */
@@ -44,8 +46,8 @@ export async function POST(req: NextRequest) {
   if (typeof documentId !== "string" || !documentId) {
     return jsonError("documentId is required");
   }
-  if (kind !== "due" && kind !== "expires") {
-    return jsonError("kind must be 'due' or 'expires'");
+  if (!REMINDER_KINDS.includes(kind as ReminderKind)) {
+    return jsonError("kind must be 'due', 'expires' or 'warranty'");
   }
   if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     return jsonError("date must be YYYY-MM-DD");

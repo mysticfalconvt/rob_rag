@@ -602,6 +602,8 @@ model Document {
   people        DocumentPerson[]
   reminders     DocumentReminder[]
   chunks        DocumentChunk[]
+  relationsFrom DocumentRelation[]      @relation("DocumentRelationFrom")
+  relationsTo   DocumentRelation[]      @relation("DocumentRelationTo")
 
   @@unique([source, sourceRef])
   @@index([status])
@@ -775,4 +777,24 @@ model DocumentCollection {
   updatedAt   DateTime @updatedAt
 
   @@index([createdAt])
+}
+
+/// A user-made link between two documents. Direction matters:
+///   renews     from = the renewal, to = the older document it replaces
+///   supersedes from = the newer version, to = the superseded one
+///   manual     from = the manual, to = the product document (receipt, invoice)
+///   related    no particular direction
+/// A document that is the `to` of a renews/supersedes link is "superseded".
+model DocumentRelation {
+  id          String   @id @default(uuid())
+  fromId      String
+  toId        String
+  kind        String // renews | supersedes | manual | related
+  createdById String? // AuthUser id (no FK, like collections)
+  createdAt   DateTime @default(now())
+  from        Document @relation("DocumentRelationFrom", fields: [fromId], references: [id], onDelete: Cascade)
+  to          Document @relation("DocumentRelationTo", fields: [toId], references: [id], onDelete: Cascade)
+
+  @@unique([fromId, toId, kind])
+  @@index([toId])
 }

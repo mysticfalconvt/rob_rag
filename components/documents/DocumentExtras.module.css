@@ -1,0 +1,76 @@
+/* Rendered inside the Documents pages, so the --doc-* variables apply */
+.linkButton {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--doc-accent);
+  cursor: pointer;
+  font-size: 0.85rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.linkButton:hover {
+  text-decoration: underline;
+}
+
+.trackRow {
+  margin-bottom: 1rem;
+}
+
+.results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--doc-border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.result {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 0.45rem 0.6rem;
+  border: none;
+  border-top: 1px solid var(--doc-border);
+  background: var(--background);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.results li:first-child .result {
+  border-top: none;
+}
+
+.result:hover,
+.result:focus-visible {
+  background: var(--doc-surface-2);
+}
+
+.suggestionText {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.picker {
+  margin-top: 0.75rem;
+}
+
+.unlink {
+  background: none;
+  border: none;
+  padding: 0 0.2rem;
+  color: var(--doc-muted);
+  cursor: pointer;
+  font-size: 0.75rem;
+}
+
+.unlink:hover {
+  color: var(--doc-danger);
+}

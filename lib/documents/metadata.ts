@@ -47,6 +47,9 @@ export const extractionSchema = z.object({
   currency: z.string().max(8).nullable(),
   dueDate: z.string().nullable(),
   expirationDate: z.string().nullable(),
+  // Optional so replies from older prompts/models without them still parse
+  product: z.string().max(200).nullable().optional(),
+  warrantyUntil: z.string().nullable().optional(),
 });
 export type Extraction = z.infer<typeof extractionSchema>;
 
@@ -69,6 +72,8 @@ const jsonSchema = {
     "currency",
     "dueDate",
     "expirationDate",
+    "product",
+    "warrantyUntil",
   ],
   properties: {
     title: { type: "string" },
@@ -86,6 +91,8 @@ const jsonSchema = {
     currency: { type: ["string", "null"] },
     dueDate: { type: ["string", "null"] },
     expirationDate: { type: ["string", "null"] },
+    product: { type: ["string", "null"] },
+    warrantyUntil: { type: ["string", "null"] },
   },
 } as const;
 
@@ -149,6 +156,7 @@ FIELDS
 - amount / currency: the main total, balance or amount due, if any; for tax forms the main income figure (W-2 box 1 wages, 1099 total, 1098 interest paid); else null.
 - dueDate: YYYY-MM-DD only for a payment or action deadline; else null.
 - expirationDate: YYYY-MM-DD when something stops being valid (passes, licenses, policies, IDs); else null. Never copy the same date into both.
+- product / warrantyUntil: only for a receipt or invoice for a durable item (appliance, electronics, tool, furniture, vehicle part). product: short name of the main item, e.g. "Bosch 500 dishwasher"; else null. warrantyUntil: YYYY-MM-DD only when the document prints a warranty end date, or a warranty length plus the purchase date (then purchase date + length); never guess a typical warranty; else null.
 
 DOCUMENT TYPES
 ${list(types)}
@@ -245,7 +253,30 @@ export async function runExtraction(input: {
     documentDate: validDate(parsed.documentDate, today),
     dueDate: validDate(parsed.dueDate, today),
     expirationDate: validDate(parsed.expirationDate, today),
+    product: normalizeProduct(parsed.product ?? null),
+    warrantyUntil: validWarrantyDate(parsed.warrantyUntil ?? null, today),
   };
+}
+
+/** Trimmed product name, or null for empty/placeholder answers */
+export function normalizeProduct(value: string | null): string | null {
+  const v = value?.replace(/\s+/g, " ").trim() ?? "";
+  if (!v || v.length > 120 || /^(n\/?a|none|null|unknown)$/i.test(v)) {
+    return null;
+  }
+  return v;
+}
+
+/** Warranties can run long (10-year parts warranties): allow up to 30 years ahead */
+export function validWarrantyDate(
+  value: string | null,
+  today: Date,
+): string | null {
+  if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
+  const d = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(d.getTime()) || d.getUTCFullYear() < 1990) return null;
+  if (d.getTime() > today.getTime() + 30 * 366 * 86_400_000) return null;
+  return value;
 }
 
 const CURRENCY_SYMBOLS: Record<string, string> = {
@@ -405,6 +436,11 @@ export async function applyExtraction(
         delete custom[key];
       }
     }
+    // Warranty fields are only added, never cleared: a re-tag that misses
+    // them must not erase what an earlier pass (or the user) found
+    if (extraction.product) custom.product = extraction.product;
+    if (extraction.warrantyUntil)
+      custom.warrantyUntil = extraction.warrantyUntil;
     data.customFields = Object.keys(custom).length
       ? (custom as Prisma.InputJsonValue)
       : undefined;

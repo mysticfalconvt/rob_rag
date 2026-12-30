@@ -204,6 +204,7 @@ export default function DocumentsPage() {
   const [correspondent, setCorrespondent] = useState("");
   const [person, setPerson] = useState("");
   const [mine, setMine] = useState(false);
+  const [hideSuperseded, setHideSuperseded] = useState(false);
   const [me, setMe] = useState<{ person: { name: string } | null } | null>(
     null,
   );
@@ -238,6 +239,7 @@ export default function DocumentsPage() {
     }
     if (p.get("review") === "1") setView("review");
     if (p.get("mine") === "1") setMine(true);
+    if (p.get("hideSuperseded") === "1") setHideSuperseded(true);
     fetchJson<{ person: { name: string } | null }>("/api/me")
       .then(setMe)
       .catch(() => {});
@@ -262,6 +264,7 @@ export default function DocumentsPage() {
     tag,
     collection?.id,
     sort,
+    hideSuperseded,
   ]);
 
   // The filters alone (shared by the list, zip export and collections)
@@ -301,8 +304,9 @@ export default function DocumentsPage() {
     p.set("order", sort === "title" ? "asc" : "desc");
     p.set("page", String(page));
     p.set("limit", String(PAGE_SIZE));
+    if (hideSuperseded) p.set("hideSuperseded", "1");
     return p.toString();
-  }, [filterQuery, view, sort, page]);
+  }, [filterQuery, view, sort, page, hideSuperseded]);
 
   const load = useCallback(async () => {
     try {
@@ -364,6 +368,12 @@ export default function DocumentsPage() {
       <div className={styles.header}>
         <h1>Documents</h1>
         <div className={styles.headerActions}>
+          <Link href="/documents/bills" className={styles.button}>
+            <i className="fas fa-file-invoice-dollar" /> Bills
+          </Link>
+          <Link href="/documents/tax" className={styles.button}>
+            <i className="fas fa-clipboard-list" /> Tax checklist
+          </Link>
           <Link href="/documents/manage" className={styles.button}>
             <i className="fas fa-sliders-h" /> Manage
           </Link>
@@ -405,6 +415,20 @@ export default function DocumentsPage() {
         refreshKey={data?.total}
       />
 
+      {collection?.filter?.preset === "tax" && (
+        <div className={styles.banner}>
+          <i className="fas fa-clipboard-list" />
+          <span>
+            Which forms are still missing compared with last year?{" "}
+            <Link
+              href={`/documents/tax?year=${collection.filter.year ?? new Date().getFullYear() + (collection.filter.relativeYear ?? -1)}`}
+            >
+              Open the tax checklist
+            </Link>
+          </span>
+        </div>
+      )}
+
       <div className={styles.filters}>
         <button
           type="button"
@@ -418,6 +442,15 @@ export default function DocumentsPage() {
           }
         >
           <i className="fas fa-user" /> Mine
+        </button>
+        <button
+          type="button"
+          className={`${styles.tagOption} ${hideSuperseded ? styles.tagOptionOn : ""}`}
+          aria-pressed={hideSuperseded}
+          onClick={() => setHideSuperseded((h) => !h)}
+          title="Hide older versions that a renewal or newer document replaces"
+        >
+          <i className="fas fa-history" /> Hide superseded
         </button>
         <input
           className={`${styles.input} ${styles.search}`}
