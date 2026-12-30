@@ -85,13 +85,16 @@ function buildSourceWhereClause(
 
   // Handle source filtering
   if (sourceFilter && sourceFilter !== "all" && sourceFilter !== "none") {
+    // Escape quotes: these values reach raw SQL (tool and API input)
+    const quote = (s: string) => `'${String(s).replace(/'/g, "''")}'`;
     if (Array.isArray(sourceFilter)) {
       // Multiple sources
-      const sources = sourceFilter.map((s) => `'${s}'`).join(",");
-      conditions.push(`source IN (${sources})`);
+      if (sourceFilter.length > 0) {
+        conditions.push(`source IN (${sourceFilter.map(quote).join(",")})`);
+      }
     } else {
       // Single source
-      conditions.push(`source = '${sourceFilter}'`);
+      conditions.push(`source = ${quote(sourceFilter)}`);
     }
   }
 

@@ -2,11 +2,18 @@ import fs from "node:fs/promises";
 import { type NextRequest, NextResponse } from "next/server";
 import { readFileContent } from "@/lib/files";
 import prisma from "@/lib/prisma";
+import { requireAuth } from "@/lib/session";
 
 export async function GET(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ path: string[] }> },
 ) {
+  try {
+    await requireAuth(req);
+  } catch {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   try {
     const { path } = await params;
     // Decode the path segments and join them
@@ -51,7 +58,9 @@ export async function GET(
       if (event.attendees) {
         try {
           const attendees = JSON.parse(event.attendees);
-          attendeeList = attendees.map((a: any) => a.email || a.displayName).filter(Boolean);
+          attendeeList = attendees
+            .map((a: any) => a.email || a.displayName)
+            .filter(Boolean);
         } catch (e) {
           console.error("Error parsing attendees:", e);
         }
@@ -88,12 +97,13 @@ ${event.htmlLink ? `\n---\n\n[View in Google Calendar](${event.htmlLink})` : ""}
         fileType: "google-calendar",
         content,
         source: "google-calendar",
-        tags: fileRecord?.documentTags.map((dt) => ({
-          id: dt.tag.id,
-          name: dt.tag.name,
-          status: dt.tag.status,
-          color: dt.tag.color,
-        })) || [],
+        tags:
+          fileRecord?.documentTags.map((dt) => ({
+            id: dt.tag.id,
+            name: dt.tag.name,
+            status: dt.tag.status,
+            color: dt.tag.color,
+          })) || [],
         metadata: {
           chunkCount: 1,
           lastIndexed: event.lastEmbedded || event.updatedAt,
@@ -213,12 +223,13 @@ ${book.privateNotes ? `## Private Notes\n\n${book.privateNotes}` : ""}
         content,
         source: "goodreads",
         goodreadsBookId: book.goodreadsBookId,
-        tags: fileRecord?.documentTags.map((dt) => ({
-          id: dt.tag.id,
-          name: dt.tag.name,
-          status: dt.tag.status,
-          color: dt.tag.color,
-        })) || [],
+        tags:
+          fileRecord?.documentTags.map((dt) => ({
+            id: dt.tag.id,
+            name: dt.tag.name,
+            status: dt.tag.status,
+            color: dt.tag.color,
+          })) || [],
         metadata: {
           author: book.author,
           rating: book.userRating,
@@ -250,11 +261,21 @@ ${book.privateNotes ? `## Private Notes\n\n${book.privateNotes}` : ""}
     }
 
     // Check if this is a Paperless or Custom OCR document
-    if (fileRecord.source === "paperless" || fileRecord.source === "custom_ocr") {
+    if (
+      fileRecord.source === "paperless" ||
+      fileRecord.source === "custom_ocr"
+    ) {
       // If this is a custom OCR document, use the custom OCR output
-      if (fileRecord.source === "custom_ocr" && fileRecord.ocrOutputPath && fileRecord.customOcrStatus === "completed") {
+      if (
+        fileRecord.source === "custom_ocr" &&
+        fileRecord.ocrOutputPath &&
+        fileRecord.customOcrStatus === "completed"
+      ) {
         try {
-          const ocrContent = await fs.readFile(fileRecord.ocrOutputPath, "utf-8");
+          const ocrContent = await fs.readFile(
+            fileRecord.ocrOutputPath,
+            "utf-8",
+          );
 
           // Get Paperless settings for URL
           const settings = await prisma.settings.findUnique({
@@ -281,15 +302,19 @@ ${book.privateNotes ? `## Private Notes\n\n${book.privateNotes}` : ""}
 
           return NextResponse.json({
             fileId: fileRecord.id,
-            fileName: fileRecord.paperlessTitle || filePath.split('/').pop() || "Untitled Document",
+            fileName:
+              fileRecord.paperlessTitle ||
+              filePath.split("/").pop() ||
+              "Untitled Document",
             filePath,
             fileType: "md",
             content: ocrContent,
             source: "custom_ocr",
             paperlessId: fileRecord.paperlessId,
-            paperlessUrl: displayUrl && fileRecord.paperlessId
-              ? `${displayUrl}/documents/${fileRecord.paperlessId}`
-              : undefined,
+            paperlessUrl:
+              displayUrl && fileRecord.paperlessId
+                ? `${displayUrl}/documents/${fileRecord.paperlessId}`
+                : undefined,
             tags: fileRecord.documentTags.map((dt) => ({
               id: dt.tag.id,
               name: dt.tag.name,

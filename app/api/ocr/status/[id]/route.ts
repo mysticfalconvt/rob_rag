@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { type NextRequest, NextResponse } from "next/server";
 import { getSessionFromRequest } from "@/lib/session";
 import { getOcrJobStatus } from "@/lib/visionOcr";
 
@@ -21,7 +21,7 @@ export async function GET(
       );
     }
 
-    const job = getOcrJobStatus(jobId);
+    const job = await getOcrJobStatus(jobId);
 
     if (!job) {
       return NextResponse.json({ error: "Job not found" }, { status: 404 });
