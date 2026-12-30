@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import { type NextRequest, NextResponse } from "next/server";
 import { readFileContent } from "@/lib/files";
+import { resolveInsideDocumentsRoot } from "@/lib/pathSafety";
 import prisma from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
 
@@ -239,6 +240,14 @@ ${book.privateNotes ? `## Private Notes\n\n${book.privateNotes}` : ""}
           lastIndexed: book.updatedAt,
         },
       });
+    }
+
+    // Disk paths must be inside the documents folder
+    if (!resolveInsideDocumentsRoot(filePath)) {
+      return NextResponse.json(
+        { error: "File not found in index" },
+        { status: 404 },
+      );
     }
 
     // Get file metadata from database

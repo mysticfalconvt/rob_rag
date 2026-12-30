@@ -109,11 +109,36 @@ function redirectUri(req: NextRequest): string {
   return `${getAppUrl(req)}/api/auth/callback`;
 }
 
-/** Only allow same-site relative paths as post-login destinations. */
+/**
+ * Only allow same-site relative paths as post-login destinations.
+ *
+ * Browsers treat `\` like `/` and drop tabs/newlines in URLs, so `/\evil.com`
+ * or `/\t/evil.com` would leave the site. Reject backslashes and control
+ * characters, then confirm the path really resolves on our own origin.
+ */
 export function safeReturnTo(value: string | null | undefined): string {
-  if (!value || !value.startsWith("/") || value.startsWith("//")) return "/";
+  if (typeof value !== "string" || !value) return "/";
+  if (!value.startsWith("/") || value.startsWith("//")) return "/";
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting them is the point
+  if (/[\\\u0000-\u001f\u007f]/.test(value)) return "/";
   if (value.startsWith("/login") || value.startsWith("/api/auth/")) return "/";
-  return value;
+  const base = "https://app.invalid";
+  try {
+    const url = new URL(value, base);
+    if (url.origin !== base) return "/";
+    const normalized = `${url.pathname}${url.search}${url.hash}`;
+    // Dot segments can collapse to "//host" (e.g. "/.//evil.com")
+    if (normalized.startsWith("//")) return "/";
+    if (
+      normalized.startsWith("/login") ||
+      normalized.startsWith("/api/auth/")
+    ) {
+      return "/";
+    }
+    return normalized;
+  } catch {
+    return "/";
+  }
 }
 
 function base64url(buf: Buffer): string {

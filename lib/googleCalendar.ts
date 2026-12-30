@@ -59,7 +59,10 @@ export async function getOAuthClient(origin?: string) {
 /**
  * Generate OAuth URL for initial authentication
  */
-export async function getAuthUrl(origin?: string): Promise<string> {
+export async function getAuthUrl(
+  origin?: string,
+  state?: string,
+): Promise<string> {
   const oauth2Client = await getOAuthClient(origin);
 
   const scopes = [
@@ -70,6 +73,7 @@ export async function getAuthUrl(origin?: string): Promise<string> {
     access_type: "offline",
     scope: scopes,
     prompt: "consent", // Force consent screen to get refresh token
+    state,
   });
 }
 
