@@ -1,6 +1,7 @@
 import { getIronSession, type IronSession } from "iron-session";
 import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
+import { getClientIp } from "./clientIp";
 import prisma from "./prisma";
 
 export interface SessionData {
@@ -119,10 +120,7 @@ export async function createSession(
 
   // Log session creation for audit trail
   if (req) {
-    const ipAddress =
-      req.headers.get("x-forwarded-for")?.split(",")[0].trim() ||
-      req.headers.get("x-real-ip") ||
-      "unknown";
+    const ipAddress = getClientIp(req);
     const userAgent = req.headers.get("user-agent") || "unknown";
 
     console.log(

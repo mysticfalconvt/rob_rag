@@ -1,13 +1,19 @@
+import fs from "node:fs/promises";
 import { type NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { getSessionFromRequest } from "@/lib/session";
-import fs from "node:fs/promises";
+import { requireAdmin } from "@/lib/session";
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await getSessionFromRequest(req);
-    if (!session?.user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    try {
+      await requireAdmin(req);
+    } catch (error) {
+      const forbidden =
+        error instanceof Error && error.message.startsWith("Forbidden");
+      return NextResponse.json(
+        { error: forbidden ? "Forbidden" : "Unauthorized" },
+        { status: forbidden ? 403 : 401 },
+      );
     }
 
     const { paperlessId } = await req.json();

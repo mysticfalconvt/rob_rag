@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
     const fileExt = path.extname(filename).toLowerCase();
 
     // Determine file type
-    const isImage = [".jpg", ".jpeg", ".png", ".gif", ".bmp", ".webp"].includes(fileExt);
+    const isImage = [".jpg", ".jpeg", ".png", ".gif", ".bmp"].includes(fileExt);
     const isPdf = fileExt === ".pdf";
     const needsOcr = isImage || isPdf;
 

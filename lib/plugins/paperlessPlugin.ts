@@ -1,14 +1,14 @@
-import {
-  DataSourcePlugin,
+import type {
   DataSourceCapabilities,
+  DataSourcePlugin,
   MetadataField,
   QueryParams,
-  ToolDefinition,
   ScanResult,
+  ToolDefinition,
 } from "../dataSourceRegistry";
-import { SearchResult } from "../retrieval";
-import prisma from "../prisma";
 import { getPaperlessClient } from "../paperless";
+import prisma from "../prisma";
+import type { SearchResult } from "../retrieval";
 
 /**
  * Paperless-ngx data source plugin
@@ -78,8 +78,8 @@ export class PaperlessPlugin implements DataSourcePlugin {
   }
 
   async queryByMetadata(params: QueryParams): Promise<SearchResult[]> {
-    // Use default 500 for counting, treat 0 as unspecified
-    const limit = params.limit && params.limit > 0 ? params.limit : 500;
+    // Default matches the tool description; treat 0 as unspecified
+    const limit = params.limit && params.limit > 0 ? params.limit : 20;
 
     try {
       // Build where clause for Prisma query
@@ -97,19 +97,24 @@ export class PaperlessPlugin implements DataSourcePlugin {
         where.paperlessCorrespondent = { contains: params.correspondent };
       }
 
-      // Document date range
-      if (params.documentStartDate && params.documentEndDate) {
+      // Document date range. The tool exposes startDate/endDate.
+      const documentStartDate = params.documentStartDate ?? params.startDate;
+      const documentEndDate = params.documentEndDate ?? params.endDate;
+      // Make the end date inclusive of the whole day
+      const endOfDay = (d: string) =>
+        `${new Date(d).toISOString().slice(0, 10)}T23:59:59.999Z`;
+      if (documentStartDate && documentEndDate) {
         where.documentDate = {
-          gte: new Date(params.documentStartDate).toISOString(),
-          lte: new Date(params.documentEndDate).toISOString(),
+          gte: new Date(documentStartDate).toISOString(),
+          lte: endOfDay(documentEndDate),
         };
-      } else if (params.documentStartDate) {
+      } else if (documentStartDate) {
         where.documentDate = {
-          gte: new Date(params.documentStartDate).toISOString(),
+          gte: new Date(documentStartDate).toISOString(),
         };
-      } else if (params.documentEndDate) {
+      } else if (documentEndDate) {
         where.documentDate = {
-          lte: new Date(params.documentEndDate).toISOString(),
+          lte: endOfDay(documentEndDate),
         };
       }
 

@@ -4,11 +4,19 @@ import { type NextRequest, NextResponse } from "next/server";
 import { config } from "@/lib/config";
 import { indexFile } from "@/lib/indexer";
 import prisma from "@/lib/prisma";
+import { requireAuth } from "@/lib/session";
 
 export async function POST(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: Promise<{ id: string }> },
 ) {
+  let session: Awaited<ReturnType<typeof requireAuth>>;
+  try {
+    session = await requireAuth(req);
+  } catch {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   try {
     const { id } = await params;
 
@@ -22,7 +30,10 @@ export async function POST(
       },
     });
 
-    if (!conversation) {
+    if (
+      !conversation ||
+      (conversation.userId !== session.user.id && session.user.role !== "admin")
+    ) {
       return NextResponse.json(
         { error: "Conversation not found" },
         { status: 404 },

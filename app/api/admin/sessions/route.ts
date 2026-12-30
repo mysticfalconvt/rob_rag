@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/session";
 import prisma from "@/lib/prisma";
-import { getClientIp } from "@/lib/rateLimit";
 
 // GET /api/admin/sessions - List all active sessions (admin only)
 export async function GET(req: NextRequest) {
