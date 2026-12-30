@@ -34,6 +34,8 @@ export default function UploadPanel({
   const [notice, setNotice] = useState<string | null>(null);
   // Clean up camera photos on the server (crop, contrast, sharpen)
   const [enhance, setEnhance] = useState(true);
+  // Keep new documents to yourself (hidden from everyone else, admins too)
+  const [privateUpload, setPrivateUpload] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
 
@@ -55,6 +57,7 @@ export default function UploadPanel({
         form.set("source", options.source ?? "upload");
         if (options.combine) form.set("combine", "1");
         if (options.enhance) form.set("enhance", "1");
+        if (privateUpload) form.set("visibility", "private");
         const res = await fetch("/api/library/documents", {
           method: "POST",
           body: form,
@@ -73,7 +76,7 @@ export default function UploadPanel({
         setUploading(false);
       }
     },
-    [onUploaded],
+    [onUploaded, privateUpload],
   );
 
   // Files shared from another app (Android share sheet → service worker).
@@ -210,6 +213,17 @@ export default function UploadPanel({
           {staged.length ? "Add page" : "Take photo"}
         </button>
       </div>
+      <label
+        className={styles.muted}
+        title="Only you will see these documents: hidden from everyone else, admins included"
+      >
+        <input
+          type="checkbox"
+          checked={privateUpload}
+          onChange={(e) => setPrivateUpload(e.target.checked)}
+        />{" "}
+        <i className="fas fa-lock" /> Private (only me)
+      </label>
 
       <input
         ref={fileInput}

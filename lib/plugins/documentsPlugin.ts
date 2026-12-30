@@ -9,6 +9,10 @@ import type {
 } from "../dataSourceRegistry";
 import { DOCUMENT_SOURCE } from "../documents/constants";
 import {
+  privateChunkFilterSql,
+  visibleDocumentWhere,
+} from "../documents/visibility";
+import {
   matchCorrespondent,
   matchPerson,
   normalizeName,
@@ -121,7 +125,11 @@ async function buildWhere(
   params: QueryParams,
   options: { keyword?: boolean } = {},
 ): Promise<{ where: Prisma.DocumentWhereInput; empty: string | null }> {
-  const and: Prisma.DocumentWhereInput[] = [{ status: "ready" }];
+  // Only documents the person chatting may see (lib/viewer.ts)
+  const and: Prisma.DocumentWhereInput[] = [
+    { status: "ready" },
+    visibleDocumentWhere(),
+  ];
   let empty: string | null = null;
   const ci = (v: string) => ({
     contains: v.trim(),
@@ -243,6 +251,7 @@ async function searchDocuments(params: QueryParams): Promise<string> {
         SELECT "documentId", content, "pageNumber", embedding <=> ${vector}::vector AS distance
         FROM "DocumentChunk"
         WHERE source = ${DOCUMENT_SOURCE} AND "documentId" IS NOT NULL
+          AND ${Prisma.raw(privateChunkFilterSql())}
         ORDER BY distance ASC
         LIMIT ${limit * 6}
       `;
@@ -254,7 +263,7 @@ async function searchDocuments(params: QueryParams): Promise<string> {
   const ids = [...best.keys()].slice(0, limit);
   if (ids.length === 0) return "No matching documents found. Count: 0";
   const docs = await prisma.document.findMany({
-    where: { id: { in: ids } },
+    where: { AND: [{ id: { in: ids } }, visibleDocumentWhere()] },
     include: docInclude,
   });
   const byId = new Map(docs.map((d) => [d.id, d]));
@@ -281,8 +290,8 @@ async function searchDocuments(params: QueryParams): Promise<string> {
 async function getDocument(params: QueryParams): Promise<string> {
   const id = String(params.documentId || "").trim();
   if (!id) return "Error: documentId is required";
-  const doc = await prisma.document.findUnique({
-    where: { id },
+  const doc = await prisma.document.findFirst({
+    where: { AND: [{ id }, visibleDocumentWhere()] },
     include: { ...docInclude, pages: { orderBy: { pageNumber: "asc" } } },
   });
   if (!doc) return `No document with id ${id}`;

@@ -219,7 +219,11 @@ function PeopleSection({
           <tbody>
             {people.map((p) => (
               <tr key={p.id}>
-                <td>{p.name}</td>
+                <td>
+                  <Link href={`/people/${p.id}`} title="Timeline">
+                    {p.name}
+                  </Link>
+                </td>
                 <td>{p.aliases.join(", ")}</td>
                 <td>{p.relationship}</td>
                 <td>{p.user ? p.user.name || p.user.email : ""}</td>

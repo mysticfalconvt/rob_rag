@@ -265,8 +265,13 @@ async function runDocumentRemindersTask(
     "./documents/reminders"
   );
   const options = parseReminderOptions(task.query);
-  const { message, entries } = await runDocumentReminders(options, (text) =>
-    sendFormattedMessage(roomId, text),
+  // Private documents only when the room is a DM with their owner
+  const { directRoomUserId } = await import("./matrix/roomRecipient");
+  const viewerUserId = await directRoomUserId(roomId);
+  const { message, entries } = await runDocumentReminders(
+    options,
+    (text) => sendFormattedMessage(roomId, text),
+    { viewerUserId },
   );
   return {
     response: message ?? "Nothing new to remind about (no message sent)",
@@ -289,7 +294,11 @@ async function runWeeklyDigest(task: ScheduledTask): Promise<TaskOutcome> {
   const { buildWeeklyDigest, gatherDigestData } = await import(
     "./weeklyDigest"
   );
-  const data = await gatherDigestData();
+  // Private documents only when the room is a DM with their owner
+  const { directRoomUserId } = await import("./matrix/roomRecipient");
+  const data = await gatherDigestData(new Date(), {
+    viewerUserId: await directRoomUserId(task.matrixRoomId),
+  });
   const message = buildWeeklyDigest(data);
   await sendFormattedMessage(task.matrixRoomId, message);
   return {

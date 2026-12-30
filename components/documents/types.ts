@@ -35,6 +35,9 @@ export interface LibraryDocument {
   customFields: Record<string, unknown> | null;
   fieldStatus: Record<string, "suggested" | "confirmed"> | null;
   needsReview: boolean;
+  /** "household" | "private" (only the owner sees it) */
+  visibility?: "household" | "private" | string;
+  ownerUserId?: string | null;
   excerpt?: string | null;
   duplicateOfId: string | null;
   duplicateStatus: "suspected" | "dismissed" | null;
@@ -60,6 +63,9 @@ export interface DocumentDetail extends LibraryDocument {
   ocrModel: string | null;
   language: string | null;
   uploadedBy: NamedRef | null;
+  owner?: NamedRef | null;
+  /** Whether the signed-in user may switch household/private */
+  canChangeVisibility?: boolean;
   /** Set while this document is a suspected copy of another one */
   duplicateOf: { id: string; title: string } | null;
   /** Documents suspected to be copies of this one */

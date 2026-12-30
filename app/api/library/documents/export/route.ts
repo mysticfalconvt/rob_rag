@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { type NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { authOrResponse, jsonError } from "@/lib/documents/api";
 import {
   collectionWhere,
@@ -9,6 +10,10 @@ import {
   buildDocumentWhere,
   filterFromSearchParams,
 } from "@/lib/documents/collections";
+import {
+  VISIBILITY_PRIVATE,
+  visibleDocumentWhere,
+} from "@/lib/documents/visibility";
 import {
   buildCsv,
   exportDocumentSelect,
@@ -37,7 +42,12 @@ export async function GET(req: NextRequest) {
   const p = req.nextUrl.searchParams;
   const and: Prisma.DocumentWhereInput[] = [
     buildDocumentWhere(filterFromSearchParams(p)),
+    // Never other people's private documents
+    visibleDocumentWhere(auth.user.id),
   ];
+  if (p.get("visibility") === "private") {
+    and.push({ visibility: VISIBILITY_PRIVATE });
+  }
   // Same "Mine" filter as the Documents list
   if (p.get("mine") === "1") {
     and.push({ people: { some: { person: { userId: auth.user.id } } } });
@@ -81,6 +91,15 @@ export async function GET(req: NextRequest) {
     openObject: openStorageObject,
     extras: [{ path: "index.csv", content: buildCsv(entries) }],
     signal: req.signal,
+  });
+  await logActivity({
+    userId: auth.user.id,
+    action: "export.zip",
+    targetType: collectionId ? "collection" : "export",
+    targetId: collectionId ?? null,
+    summary: `Exported ${entries.length} document(s) as a zip (${name})`,
+    metadata: { count: entries.length, query: p.toString() },
+    req,
   });
   const today = new Date().toISOString().slice(0, 10);
   return zipResponse(stream, `${sanitizeFileName(`${name} ${today}`)}.zip`);

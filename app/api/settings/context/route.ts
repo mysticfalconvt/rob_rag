@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import prisma from "@/lib/prisma";
 import { requireAuth, requireAdmin } from "@/lib/session";
 
@@ -35,7 +36,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    await requireAdmin(req);
+    const session = await requireAdmin(req);
     const body = await req.json();
     const {
       maxContextTokens,
@@ -105,6 +106,18 @@ export async function POST(req: NextRequest) {
         enableContextSummary:
           enableContextSummary !== undefined ? enableContextSummary : undefined,
       },
+    });
+
+    // Keys only, never values (tokens and API keys are in here)
+    await logActivity({
+      userId: session.user.id,
+      action: "settings.update",
+      targetType: "settings",
+      summary: "Changed chat context settings",
+      metadata: {
+        keys: Object.keys(body ?? {}).filter((k) => body[k] !== undefined),
+      },
+      req,
     });
 
     return NextResponse.json({

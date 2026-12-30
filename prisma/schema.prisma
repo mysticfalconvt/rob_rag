@@ -585,6 +585,11 @@ model Document {
   fieldStatus      Json? // Per-field "suggested" | "confirmed", e.g. { title: "confirmed" }
   needsReview      Boolean   @default(true)
   uploadedById     String?
+  /// "household" (everyone signed in) | "private" (only ownerUserId, admins included)
+  visibility       String    @default("household")
+  /// Owner of a private document: the uploader by default. Plain id (no FK) so
+  /// a removed account leaves the document private rather than exposed.
+  ownerUserId      String?
   duplicateOfId    String? // Suspected near-duplicate of this document
   duplicateScore   Float?
   duplicateStatus  String? // suspected | dismissed
@@ -613,6 +618,7 @@ model Document {
   @@index([needsReview])
   @@index([importedAt])
   @@index([duplicateStatus])
+  @@index([visibility, ownerUserId])
 }
 
 model DocumentPage {
@@ -797,4 +803,22 @@ model DocumentRelation {
 
   @@unique([fromId, toId, kind])
   @@index([toId])
+}
+
+/// Activity log: who did what (append-only; entries older than a year are pruned daily)
+model AuditLog {
+  id         String   @id @default(uuid())
+  at         DateTime @default(now())
+  userId     String? // AuthUser id; null for background jobs
+  action     String // e.g. document.upload, document.edit, settings.update
+  targetType String? // document | collection | settings | user | person | task | export | import
+  targetId   String?
+  summary    String
+  metadata   Json?
+  ip         String?
+
+  @@index([at])
+  @@index([userId, at])
+  @@index([action, at])
+  @@index([targetType, targetId, at])
 }

@@ -64,7 +64,11 @@ const PAGE = 50;
  * metadata.json, generated a page of documents at a time so page texts for
  * a large library never sit in memory together.
  */
-export function libraryMetadataJson(files: Map<string, string>): Readable {
+export function libraryMetadataJson(
+  files: Map<string, string>,
+  /** Which documents to include (the export applies private-document rules) */
+  where: Prisma.DocumentWhereInput = {},
+): Readable {
   async function* generate() {
     const [types, correspondents, people, tags, collections] =
       await Promise.all([
@@ -85,6 +89,7 @@ export function libraryMetadataJson(files: Map<string, string>): Readable {
     let first = true;
     for (;;) {
       const batch = await prisma.document.findMany({
+        where,
         take: PAGE,
         ...(cursor ? { skip: 1, cursor: { id: cursor } } : {}),
         orderBy: { id: "asc" },

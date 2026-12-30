@@ -4,6 +4,7 @@ import {
   type ReminderEntry,
   todayIn,
 } from "./documents/reminders";
+import { visibleDocumentWhere } from "./documents/visibility";
 import type { HealthCheck } from "./health";
 import prisma from "./prisma";
 
@@ -120,21 +121,36 @@ export function buildWeeklyDigest(d: DigestData): string {
 
 export async function gatherDigestData(
   now: Date = new Date(),
+  {
+    viewerUserId = null,
+  }: {
+    /** The one person the digest goes to (a DM): their private documents
+     * are included. Otherwise (shared rooms) private documents are skipped. */
+    viewerUserId?: string | null;
+  } = {},
 ): Promise<DigestData> {
   const since = new Date(now.getTime() - 7 * 86_400_000);
   const today = todayIn(undefined, now);
+  const visible = visibleDocumentWhere(viewerUserId);
 
   const [addedCount, addedTitles, upcoming, needsReviewCount, books, problems] =
     await Promise.all([
-      prisma.document.count({ where: { importedAt: { gte: since } } }),
+      prisma.document.count({
+        where: { AND: [{ importedAt: { gte: since } }, visible] },
+      }),
       prisma.document.findMany({
-        where: { importedAt: { gte: since } },
+        where: { AND: [{ importedAt: { gte: since } }, visible] },
         orderBy: { importedAt: "desc" },
         take: MAX_TITLES,
         select: { id: true, title: true },
       }),
-      getUpcomingReminders({ aheadDays: 14, overdueDays: 14 }, today),
-      prisma.document.count({ where: { needsReview: true, status: "ready" } }),
+      getUpcomingReminders(
+        { aheadDays: 14, overdueDays: 14, viewerUserId },
+        today,
+      ),
+      prisma.document.count({
+        where: { AND: [{ needsReview: true, status: "ready" }, visible] },
+      }),
       prisma.goodreadsBook.findMany({
         where: { dateRead: { gte: since, lte: now } },
         orderBy: { dateRead: "asc" },

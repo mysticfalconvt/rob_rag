@@ -6,6 +6,7 @@ import {
   type ReminderKind,
   setReminderStatus,
 } from "@/lib/documents/reminders";
+import { visibleDocumentWhere } from "@/lib/documents/visibility";
 import prisma from "@/lib/prisma";
 
 const clampDays = (value: string | null, fallback: number) => {
@@ -27,6 +28,7 @@ export async function GET(req: NextRequest) {
   const items = await getUpcomingReminders({
     aheadDays: clampDays(p.get("ahead"), 60),
     overdueDays: clampDays(p.get("overdue"), 60),
+    viewerUserId: auth.user.id,
   });
   return NextResponse.json({ items });
 }
@@ -55,7 +57,9 @@ export async function POST(req: NextRequest) {
   if (status !== "done" && status !== "dismissed" && status !== "active") {
     return jsonError("status must be 'done', 'dismissed' or 'active'");
   }
-  const exists = await prisma.document.count({ where: { id: documentId } });
+  const exists = await prisma.document.count({
+    where: { AND: [{ id: documentId }, visibleDocumentWhere(auth.user.id)] },
+  });
   if (!exists) return jsonError("Document not found", 404);
 
   await setReminderStatus(

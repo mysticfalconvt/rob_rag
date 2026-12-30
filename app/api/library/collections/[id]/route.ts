@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { logActivity } from "@/lib/activity";
 import { authOrResponse, jsonError } from "@/lib/documents/api";
 import { serializeCollection } from "@/lib/documents/collectionStore";
 import {
@@ -32,6 +33,15 @@ export async function PATCH(req: NextRequest, { params }: Params) {
           : {}),
       },
     });
+    await logActivity({
+      userId: auth.user.id,
+      action: "collection.update",
+      targetType: "collection",
+      targetId: id,
+      summary: `Updated collection "${collection.name}"`,
+      metadata: { fields: Object.keys(parsed.data) },
+      req,
+    });
     return NextResponse.json(serializeCollection(collection));
   } catch {
     return jsonError("Collection not found", 404);
@@ -43,6 +53,18 @@ export async function DELETE(req: NextRequest, { params }: Params) {
   const auth = await authOrResponse(req);
   if (auth instanceof NextResponse) return auth;
   const { id } = await params;
-  await prisma.documentCollection.delete({ where: { id } }).catch(() => null);
+  const removed = await prisma.documentCollection
+    .delete({ where: { id } })
+    .catch(() => null);
+  if (removed) {
+    await logActivity({
+      userId: auth.user.id,
+      action: "collection.delete",
+      targetType: "collection",
+      targetId: id,
+      summary: `Deleted collection "${removed.name}"`,
+      req,
+    });
+  }
   return NextResponse.json({ success: true });
 }

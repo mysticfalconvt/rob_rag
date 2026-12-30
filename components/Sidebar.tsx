@@ -220,6 +220,14 @@ function SidebarContent({ appName }: SidebarContentProps) {
                 <i className="fas fa-users-cog"></i>
                 <span>Manage Users</span>
               </Link>
+              <Link
+                href="/admin/activity"
+                className={`${styles.link} ${isActive("/admin/activity") ? styles.active : ""}`}
+                onClick={closeMobileMenu}
+              >
+                <i className="fas fa-history"></i>
+                <span>Activity Log</span>
+              </Link>
             </>
           )}
         </nav>

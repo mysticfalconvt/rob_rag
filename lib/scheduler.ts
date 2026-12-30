@@ -90,11 +90,26 @@ class BackgroundScheduler {
       // Library watch folder (every ~10 minutes)
       await this.checkWatchFolder();
 
+      // Activity log retention (once a day)
+      await this.checkActivityPrune();
+
       // Check for due ScheduledTask records (Matrix reminders only)
       await this.executeScheduledTasks();
     } catch (error) {
       console.error("[Scheduler] Error running scheduled tasks:", error);
     }
+  }
+
+  /**
+   * Delete activity-log entries older than a year, once a day (and once
+   * after start). Running twice is harmless, so no cross-instance lock.
+   */
+  private async checkActivityPrune() {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    if (Date.now() - lastActivityPrune < DAY_MS) return;
+    lastActivityPrune = Date.now();
+    const { pruneActivityLog } = await import("./activity");
+    await pruneActivityLog();
   }
 
   /**
@@ -246,6 +261,8 @@ class BackgroundScheduler {
 }
 
 // Singleton instance
+let lastActivityPrune = 0;
+
 export const backgroundScheduler = new BackgroundScheduler();
 
 // Auto-start in production (but not during build)

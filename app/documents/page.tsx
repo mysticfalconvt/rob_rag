@@ -62,7 +62,12 @@ function DocumentCard({ doc }: { doc: LibraryDocument }) {
         )}
       </div>
       <div className={styles.cardBody}>
-        <div className={styles.cardTitle}>{doc.title}</div>
+        <div className={styles.cardTitle}>
+          {doc.visibility === "private" && (
+            <i className="fas fa-lock" title="Private: only you can see it" />
+          )}{" "}
+          {doc.title}
+        </div>
         <div className={styles.muted}>
           {[doc.correspondent?.name, formatDate(doc.documentDate)]
             .filter(Boolean)
@@ -138,6 +143,9 @@ function ReviewItem({
       </Link>
       <div>
         <Link href={`/documents/${doc.id}`} className={styles.cardTitle}>
+          {doc.visibility === "private" && (
+            <i className="fas fa-lock" title="Private" />
+          )}{" "}
           {doc.title}
         </Link>
         {doc.summary && <div className={styles.muted}>{doc.summary}</div>}
@@ -498,6 +506,15 @@ export default function DocumentsPage() {
             </option>
           ))}
         </select>
+        {person && (
+          <Link
+            href={`/people/${person}`}
+            className={styles.buttonGhost}
+            title="Their documents on a timeline"
+          >
+            <i className="fas fa-stream" /> Timeline
+          </Link>
+        )}
         <select
           className={styles.select}
           value={tag}

@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/session";
+import { logActivity } from "@/lib/activity";
 import prisma from "@/lib/prisma";
 import { CronExpressionParser } from "cron-parser";
 import { config as appConfig } from "@/lib/config";
@@ -152,6 +153,15 @@ export async function POST(req: NextRequest) {
         matrixRoomId,
         nextRun,
       },
+    });
+
+    await logActivity({
+      userId: session.user.id,
+      action: "task.create",
+      targetType: "task",
+      targetId: task.id,
+      summary: `Created scheduled task "${task.name}" (${task.type}, ${task.schedule})`,
+      req,
     });
 
     return NextResponse.json({ task }, { status: 201 });

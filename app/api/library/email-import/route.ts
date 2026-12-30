@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { logActivity } from "@/lib/activity";
 import { authOrResponse, jsonError } from "@/lib/documents/api";
 import { EMAIL_IMPORT_JOB } from "@/lib/documents/emailImport";
 import { enqueueJob } from "@/lib/jobs/queue";
@@ -93,6 +94,15 @@ export async function PATCH(req: NextRequest) {
     return jsonError("Name the label/folder processed messages go to");
   }
   await prisma.emailAccount.update({ where: { id: accountId }, data });
+  await logActivity({
+    userId: auth.user.id,
+    action: "settings.update",
+    targetType: "settings",
+    targetId: accountId,
+    summary: `Changed email import settings of ${account.email ?? "an account"} (${Object.keys(data).join(", ")})`,
+    metadata: { keys: Object.keys(data) },
+    req,
+  });
   return NextResponse.json({ success: true });
 }
 
@@ -117,5 +127,13 @@ export async function POST(req: NextRequest) {
       interactive: true,
     },
   );
+  await logActivity({
+    userId: auth.user.id,
+    action: "import.email",
+    targetType: "import",
+    targetId: accountId ?? null,
+    summary: "Started an email import check",
+    req,
+  });
   return NextResponse.json({ jobId: job.id });
 }

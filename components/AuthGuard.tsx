@@ -90,6 +90,8 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
     if (pathname === "/scheduled") return "Scheduled";
     if (pathname === "/admin/users") return "Users";
     if (pathname === "/admin/dashboard") return "Dashboard";
+    if (pathname === "/admin/activity") return "Activity Log";
+    if (pathname?.startsWith("/people/")) return "Timeline";
     return undefined; // Default to RobRAG with icon
   };
 

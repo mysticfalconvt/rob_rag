@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { logActivity } from "@/lib/activity";
 import { authOrResponse, jsonError } from "@/lib/documents/api";
 import { serializeCollection } from "@/lib/documents/collectionStore";
 import {
@@ -9,6 +10,7 @@ import {
   normalizeFilter,
   taxCollectionName,
 } from "@/lib/documents/collections";
+import { visibleDocumentWhere } from "@/lib/documents/visibility";
 import prisma from "@/lib/prisma";
 
 /** GET /api/library/collections: every collection with its document count. */
@@ -22,7 +24,12 @@ export async function GET(req: NextRequest) {
     collections.map((c) =>
       prisma.document
         .count({
-          where: buildDocumentWhere(serializeCollection(c).filter),
+          where: {
+            AND: [
+              buildDocumentWhere(serializeCollection(c).filter),
+              visibleDocumentWhere(auth.user.id),
+            ],
+          },
         })
         .catch(() => null),
     ),
@@ -72,7 +79,17 @@ export async function POST(req: NextRequest) {
     data: { name, filter, createdById: auth.user.id },
   });
   const count = await prisma.document.count({
-    where: buildDocumentWhere(filter),
+    where: {
+      AND: [buildDocumentWhere(filter), visibleDocumentWhere(auth.user.id)],
+    },
+  });
+  await logActivity({
+    userId: auth.user.id,
+    action: "collection.create",
+    targetType: "collection",
+    targetId: collection.id,
+    summary: `Created collection "${name}"`,
+    req,
   });
   return NextResponse.json(serializeCollection(collection, count), {
     status: 201,

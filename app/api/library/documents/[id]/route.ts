@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { logActivity } from "@/lib/activity";
 import {
   authOrResponse,
   documentListInclude,
@@ -9,6 +10,12 @@ import {
 } from "@/lib/documents/api";
 import { INDEX_JOB } from "@/lib/documents/constants";
 import { recordCorrespondentCorrection } from "@/lib/documents/learning";
+import {
+  canSeeDocument,
+  VISIBILITY_HOUSEHOLD,
+  VISIBILITY_PRIVATE,
+  visibleDocumentWhere,
+} from "@/lib/documents/visibility";
 import { enqueueJob } from "@/lib/jobs/queue";
 import prisma from "@/lib/prisma";
 import { deleteObjects, deletePrefix, storageKeys } from "@/lib/storage";
@@ -21,8 +28,9 @@ export async function GET(req: NextRequest, { params }: Params) {
   if (auth instanceof NextResponse) return auth;
   const { id } = await params;
 
-  const doc = await prisma.document.findUnique({
-    where: { id },
+  const doc = await prisma.document.findFirst({
+    // Someone else's private document is "not found", admins included
+    where: { AND: [{ id }, visibleDocumentWhere(auth.user.id)] },
     include: {
       ...documentListInclude,
       pages: {
@@ -37,9 +45,16 @@ export async function GET(req: NextRequest, { params }: Params) {
         },
       },
       uploadedBy: { select: { id: true, name: true } },
-      duplicateOf: { select: { id: true, title: true } },
+      duplicateOf: {
+        select: { id: true, title: true, visibility: true, ownerUserId: true },
+      },
       duplicates: {
-        where: { duplicateStatus: "suspected" },
+        where: {
+          AND: [
+            { duplicateStatus: "suspected" },
+            visibleDocumentWhere(auth.user.id),
+          ],
+        },
         select: { id: true, title: true },
       },
     },
@@ -56,12 +71,28 @@ export async function GET(req: NextRequest, { params }: Params) {
     select: { status: true, progress: true, lastError: true, attempts: true },
   });
 
+  const duplicateOf =
+    doc.duplicateStatus === "suspected" &&
+    doc.duplicateOf &&
+    canSeeDocument(doc.duplicateOf, auth.user.id)
+      ? { id: doc.duplicateOf.id, title: doc.duplicateOf.title }
+      : null;
+  const owner = doc.ownerUserId
+    ? await prisma.authUser.findUnique({
+        where: { id: doc.ownerUserId },
+        select: { id: true, name: true },
+      })
+    : null;
+
   return NextResponse.json({
     ...serializeDocument(doc),
     ocrModel: doc.ocrModel,
     language: doc.language,
     uploadedBy: doc.uploadedBy,
-    duplicateOf: doc.duplicateStatus === "suspected" ? doc.duplicateOf : null,
+    owner,
+    // The owner decides; a document nobody owns can be claimed
+    canChangeVisibility: !doc.ownerUserId || doc.ownerUserId === auth.user.id,
+    duplicateOf,
     duplicates: doc.duplicates,
     pages: doc.pages.map((p) => ({
       pageNumber: p.pageNumber,
@@ -97,6 +128,10 @@ const patchSchema = z.object({
   notDuplicate: z.boolean().optional(),
   /** Mark the document as reviewed (accepts all remaining suggestions). */
   reviewed: z.boolean().optional(),
+  /** Owner only (or anyone, for a document nobody owns: they become the owner). */
+  visibility: z.enum([VISIBILITY_HOUSEHOLD, VISIBILITY_PRIVATE]).optional(),
+  /** Hand the document to another account: its owner, or an admin for a household document. */
+  ownerUserId: z.string().min(1).optional(),
 });
 
 /**
@@ -113,8 +148,30 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   if (!parsed.success) return jsonError(parsed.error.message);
   const body = parsed.data;
 
-  const doc = await prisma.document.findUnique({ where: { id } });
+  const doc = await prisma.document.findFirst({
+    where: { AND: [{ id }, visibleDocumentWhere(auth.user.id)] },
+  });
   if (!doc) return jsonError("Document not found", 404);
+
+  const isOwner = doc.ownerUserId === auth.user.id;
+  if (body.visibility !== undefined && body.visibility !== doc.visibility) {
+    if (doc.ownerUserId && !isOwner) {
+      return jsonError("Only the document's owner can change who sees it", 403);
+    }
+  }
+  if (body.ownerUserId !== undefined && body.ownerUserId !== doc.ownerUserId) {
+    const allowed =
+      isOwner ||
+      !doc.ownerUserId ||
+      (auth.user.role === "admin" && doc.visibility === VISIBILITY_HOUSEHOLD);
+    if (!allowed)
+      return jsonError("Only the owner can hand this document over", 403);
+    const target = await prisma.authUser.findFirst({
+      where: { id: body.ownerUserId, isActive: true },
+      select: { id: true },
+    });
+    if (!target) return jsonError("Unknown user");
+  }
 
   const status: Record<string, string> = {
     ...((doc.fieldStatus as Record<string, string> | null) ?? {}),
@@ -216,6 +273,16 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     );
   }
   data.fieldStatus = status as Prisma.InputJsonValue;
+  const visibilityChanged =
+    body.visibility !== undefined && body.visibility !== doc.visibility;
+  if (visibilityChanged) {
+    data.visibility = body.visibility;
+    // Claiming a document nobody owns
+    if (!doc.ownerUserId) data.ownerUserId = auth.user.id;
+  }
+  if (body.ownerUserId !== undefined && body.ownerUserId !== doc.ownerUserId) {
+    data.ownerUserId = body.ownerUserId;
+  }
 
   // Learn from a corrected AI sender: "the tagger said X, it is Y"
   const priorStatus = (doc.fieldStatus as Record<string, string> | null) ?? {};
@@ -246,8 +313,71 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     );
   }
 
+  const editedFields = Object.keys(body).filter(
+    (k) =>
+      !["reviewed", "visibility", "ownerUserId"].includes(k) &&
+      body[k as keyof typeof body] !== undefined,
+  );
+  if (editedFields.length) {
+    await logActivity({
+      userId: auth.user.id,
+      action: "document.edit",
+      targetType: "document",
+      targetId: id,
+      summary: `Edited ${editedFields.join(", ")} of "${doc.title}"`,
+      metadata: { fields: editedFields },
+      req,
+    });
+  }
+  if (body.reviewed) {
+    await logActivity({
+      userId: auth.user.id,
+      action: "document.review",
+      targetType: "document",
+      targetId: id,
+      summary: `Marked "${doc.title}" as reviewed`,
+      req,
+    });
+  }
+  if (visibilityChanged) {
+    await logActivity({
+      userId: auth.user.id,
+      action: "document.visibility",
+      targetType: "document",
+      targetId: id,
+      summary:
+        body.visibility === VISIBILITY_PRIVATE
+          ? `Made "${doc.title}" private`
+          : `Shared "${doc.title}" with the household`,
+      metadata: { from: doc.visibility, to: body.visibility },
+      req,
+    });
+  }
+  if (
+    data.ownerUserId &&
+    data.ownerUserId !== doc.ownerUserId &&
+    !visibilityChanged
+  ) {
+    await logActivity({
+      userId: auth.user.id,
+      action: "document.edit",
+      targetType: "document",
+      targetId: id,
+      summary: `Changed the owner of "${doc.title}"`,
+      metadata: {
+        fields: ["owner"],
+        from: doc.ownerUserId,
+        to: data.ownerUserId,
+      },
+      req,
+    });
+  }
+
+  // Only a metadata edit changes the search chunks (visibility is checked
+  // at query time against the Document row)
+  const reindex = editedFields.length > 0 || body.reviewed;
   // Search chunks embed the metadata header, so refresh them
-  if (doc.status === "ready") {
+  if (doc.status === "ready" && reindex) {
     await enqueueJob(
       INDEX_JOB,
       { documentId: id },
@@ -268,10 +398,21 @@ export async function DELETE(req: NextRequest, { params }: Params) {
   if (auth instanceof NextResponse) return auth;
   const { id } = await params;
 
-  const doc = await prisma.document.findUnique({ where: { id } });
+  const doc = await prisma.document.findFirst({
+    where: { AND: [{ id }, visibleDocumentWhere(auth.user.id)] },
+  });
   if (!doc) return jsonError("Document not found", 404);
 
   await prisma.document.delete({ where: { id } }); // cascades pages, chunks, links
+  await logActivity({
+    userId: auth.user.id,
+    action: "document.delete",
+    targetType: "document",
+    targetId: id,
+    summary: `Deleted "${doc.title}"`,
+    metadata: { source: doc.source, visibility: doc.visibility },
+    req,
+  });
   try {
     await deleteObjects(
       [doc.storageKey, doc.thumbnailKey ?? ""].filter(Boolean),

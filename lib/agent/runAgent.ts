@@ -16,6 +16,7 @@ import { analyzeReferencedSources } from "../sourceAnalysis";
 import { generateToolsForConfiguredPlugins } from "../toolGenerator";
 import { createRagTool } from "../tools/ragTool";
 import { generateUtilityTools } from "../utilityTools";
+import { runAsViewer } from "../viewer";
 import { generateAssistantTools } from "../assistant/tools";
 import {
   buildMemoryIndex,
@@ -54,6 +55,18 @@ const SAVE_INTERVAL_MS = 2000;
  * agent decides whether to search / use tools / just answer via the tool loop.
  */
 export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
+  // Whose private documents this turn may read (lib/viewer.ts). Web chats are
+  // the signed-in user; other channels must opt in (see RunAgentInput).
+  const viewer =
+    input.viewerUserId !== undefined
+      ? input.viewerUserId
+      : input.channel === "web"
+        ? input.userId
+        : null;
+  return runAsViewer(viewer, () => runAgentAsViewer(input));
+}
+
+async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
   const {
     messages,
     channel,
