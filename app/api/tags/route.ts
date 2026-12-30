@@ -16,7 +16,7 @@ export async function GET(req: NextRequest) {
       where,
       include: {
         _count: {
-          select: { documentTags: true },
+          select: { documentTags: true, documentAssignments: true },
         },
       },
       orderBy: [{ status: "asc" }, { name: "asc" }],
@@ -28,7 +28,7 @@ export async function GET(req: NextRequest) {
         name: tag.name,
         status: tag.status,
         color: tag.color,
-        documentCount: tag._count.documentTags,
+        documentCount: tag._count.documentTags + tag._count.documentAssignments,
         createdAt: tag.createdAt,
         updatedAt: tag.updatedAt,
       })),

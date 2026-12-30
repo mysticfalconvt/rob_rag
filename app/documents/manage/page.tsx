@@ -702,6 +702,206 @@ function JobsSection() {
   );
 }
 
+interface TagRef {
+  id: string;
+  name: string;
+  status: string;
+  libraryCount: number;
+  fileCount: number;
+}
+
+interface TagSuggestions {
+  redundant: TagRef[];
+  approve: TagRef[];
+  merge: { from: TagRef; into: TagRef; similarity: number }[];
+  unused: TagRef[];
+}
+
+function TagCleanupSection() {
+  const [data, setData] = useState<TagSuggestions | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      setData(await fetchJson<TagSuggestions>("/api/library/tag-suggestions"));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const act = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed");
+    }
+  };
+  const remove = (t: TagRef) =>
+    act(() => fetchJson(`/api/tags/${t.id}`, { method: "DELETE" }));
+  const approve = (t: TagRef) =>
+    act(() =>
+      fetchJson(`/api/tags/${t.id}`, json({ status: "approved" }, "PATCH")),
+    );
+  const merge = (from: TagRef, into: TagRef) =>
+    act(() =>
+      fetchJson(`/api/tags/${from.id}/merge`, json({ targetTagId: into.id })),
+    );
+
+  const usage = (t: TagRef) => (
+    <span className={styles.muted}>
+      {t.libraryCount} docs{t.fileCount ? ` · ${t.fileCount} files/notes` : ""}
+    </span>
+  );
+  const empty =
+    data &&
+    !data.redundant.length &&
+    !data.approve.length &&
+    !data.merge.length &&
+    !data.unused.length;
+
+  return (
+    <div className={styles.panel}>
+      <h2>
+        Tag clean-up
+        <button
+          type="button"
+          className={`${styles.button} ${styles.small}`}
+          onClick={load}
+          disabled={loading}
+        >
+          {loading ? (
+            <i className="fas fa-spinner fa-spin" />
+          ) : data ? (
+            "Refresh"
+          ) : (
+            "Find suggestions"
+          )}
+        </button>
+      </h2>
+      <p className={styles.muted}>
+        Keeps the tag list small. Types, senders and people are fields, so tags
+        that repeat them are redundant. Nothing changes until you click.
+      </p>
+      {error && <div className={styles.error}>{error}</div>}
+      {empty && <p>Nothing to clean up.</p>}
+      {data && data.approve.length > 0 && (
+        <>
+          <h3 className={styles.fieldLabel}>
+            Approve (suggested by the tagger on several documents)
+          </h3>
+          <table className={styles.table}>
+            <tbody>
+              {data.approve.map((t) => (
+                <tr key={t.id}>
+                  <td>{t.name}</td>
+                  <td>{usage(t)}</td>
+                  <td>
+                    <button
+                      type="button"
+                      className={`${styles.button} ${styles.small}`}
+                      onClick={() => approve(t)}
+                    >
+                      Approve
+                    </button>{" "}
+                    <button
+                      type="button"
+                      className={`${styles.buttonGhost} ${styles.small}`}
+                      onClick={() => remove(t)}
+                    >
+                      Delete
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+      {data && data.merge.length > 0 && (
+        <>
+          <h3 className={styles.fieldLabel}>Merge near-duplicates</h3>
+          <table className={styles.table}>
+            <tbody>
+              {data.merge.map((m) => (
+                <tr key={m.from.id}>
+                  <td>
+                    {m.from.name} → <b>{m.into.name}</b>
+                  </td>
+                  <td>
+                    {usage(m.from)}{" "}
+                    <span className={styles.muted}>({m.similarity})</span>
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className={`${styles.button} ${styles.small}`}
+                      onClick={() => merge(m.from, m.into)}
+                    >
+                      Merge
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+      {data && data.redundant.length > 0 && (
+        <>
+          <h3 className={styles.fieldLabel}>
+            Redundant (repeat a type, sender or person)
+          </h3>
+          <table className={styles.table}>
+            <tbody>
+              {data.redundant.map((t) => (
+                <tr key={t.id}>
+                  <td>{t.name}</td>
+                  <td>{usage(t)}</td>
+                  <td>
+                    <button
+                      type="button"
+                      className={`${styles.buttonGhost} ${styles.small}`}
+                      onClick={() => remove(t)}
+                    >
+                      Delete
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+      {data && data.unused.length > 0 && (
+        <>
+          <h3 className={styles.fieldLabel}>Unused</h3>
+          <div className={styles.chips}>
+            {data.unused.map((t) => (
+              <span key={t.id} className={styles.chip}>
+                {t.name}
+                <button
+                  type="button"
+                  className={styles.chipButton}
+                  onClick={() => remove(t)}
+                  aria-label={`Delete ${t.name}`}
+                >
+                  <i className="fas fa-times" />
+                </button>
+              </span>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function CorrespondentsSection({
   correspondents,
   onChange,
@@ -911,6 +1111,7 @@ export default function ManageDocumentsPage() {
       )}
       {isAdmin && <PaperlessSection />}
       {isAdmin && <LegacySection />}
+      <TagCleanupSection />
       <JobsSection />
       {vocab && (
         <CorrespondentsSection

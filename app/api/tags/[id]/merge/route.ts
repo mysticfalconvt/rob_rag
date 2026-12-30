@@ -1,4 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { INDEX_JOB } from "@/lib/documents/constants";
+import { enqueueJob } from "@/lib/jobs/queue";
 import prisma from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
 
@@ -78,6 +80,34 @@ export async function POST(
       where: { tagId: sourceTagId },
     });
 
+    // Library documents: move assignments too (deleting the tag would
+    // otherwise cascade them away), then refresh their search chunks
+    const assignments = await prisma.documentTagAssignment.findMany({
+      where: { tagId: sourceTagId },
+    });
+    if (assignments.length) {
+      await prisma.$transaction([
+        prisma.documentTagAssignment.createMany({
+          data: assignments.map((a) => ({
+            documentId: a.documentId,
+            tagId: targetTagId,
+            status: a.status,
+          })),
+          skipDuplicates: true,
+        }),
+        prisma.documentTagAssignment.deleteMany({
+          where: { tagId: sourceTagId },
+        }),
+      ]);
+      for (const a of assignments) {
+        await enqueueJob(
+          INDEX_JOB,
+          { documentId: a.documentId },
+          { dedupeKey: `${INDEX_JOB}:${a.documentId}` },
+        );
+      }
+    }
+
     // Delete source tag
     await prisma.tag.delete({
       where: { id: sourceTagId },
@@ -86,7 +116,7 @@ export async function POST(
     return NextResponse.json({
       success: true,
       message: `Merged "${sourceTag.name}" into "${targetTag.name}"`,
-      documentsUpdated: sourceDocumentTags.length,
+      documentsUpdated: sourceDocumentTags.length + assignments.length,
     });
   } catch (error) {
     if (error instanceof Error && error.message === "Unauthorized") {
