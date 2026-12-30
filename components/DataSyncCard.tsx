@@ -51,7 +51,7 @@ export default function DataSyncCard({
   return (
     <Card title="Data Source Sync">
       <p style={{ marginBottom: "1rem", color: "#666", fontSize: "0.9rem" }}>
-        Automatically sync all data sources (Google Calendar, Paperless, Goodreads) daily at a scheduled time.
+        Automatically sync Google Calendar and Goodreads, and import new Paperless documents into the library, daily at a scheduled time.
       </p>
 
       <div style={{ marginBottom: "1.5rem" }}>

@@ -1,4 +1,5 @@
 import { config } from "./config";
+import { PaperlessClient } from "./documents/paperlessImport";
 import prisma from "./prisma";
 import { checkStorage, isStorageConfigured } from "./storage";
 
@@ -152,33 +153,41 @@ const checkCalendar: Check = async () => {
   };
 };
 
+/** Only checked when the nightly Paperless import is on */
 const checkPaperless: Check = async () => {
   const s = await prisma.settings.findUnique({
     where: { id: "singleton" },
     select: {
       paperlessEnabled: true,
       paperlessUrl: true,
+      paperlessExternalUrl: true,
       paperlessApiToken: true,
     },
   });
-  if (!s?.paperlessEnabled || !s.paperlessUrl || !s.paperlessApiToken) {
+  if (
+    !s?.paperlessEnabled ||
+    !s.paperlessApiToken ||
+    !(s.paperlessUrl || s.paperlessExternalUrl)
+  ) {
     return null;
   }
-  const res = await fetch(
-    `${s.paperlessUrl.replace(/\/$/, "")}/api/documents/?page_size=1`,
-    {
-      headers: { Authorization: `Token ${s.paperlessApiToken}` },
-      signal: AbortSignal.timeout(10_000),
-    },
-  );
-  return {
-    key: "paperless",
-    label: "Paperless",
-    status: res.ok ? "ok" : "fail",
-    message: res.ok
-      ? "Reachable"
-      : `HTTP ${res.status} from ${s.paperlessUrl}${res.status === 400 ? " (check Paperless ALLOWED_HOSTS, or use its external URL)" : ""}`,
-  };
+  try {
+    await PaperlessClient.fromSettings();
+    return {
+      key: "paperless",
+      label: "Paperless",
+      status: "ok",
+      message: "Reachable",
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      key: "paperless",
+      label: "Paperless",
+      status: "fail",
+      message: `${message}${message.includes("400") ? " (check Paperless ALLOWED_HOSTS, or set its external URL)" : ""}`,
+    };
+  }
 };
 
 const checkStorageHealth: Check = async () => {

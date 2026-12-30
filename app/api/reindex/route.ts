@@ -9,17 +9,17 @@ export async function POST(req: NextRequest) {
     await requireAdmin(req);
     console.log("⚠️  Force reindex requested - clearing index database...");
 
-    // Rebuild notes/files, old Paperless search and Goodreads from scratch.
-    // Library documents and calendar events are left alone: they aren't
-    // rebuilt by this scan (they have their own reindex buttons), so wiping
-    // them here would make them unsearchable.
-    const KEEP = ["document", "google-calendar"];
+    // Rebuild notes/files and Goodreads from scratch. Library documents,
+    // calendar events and Paperless documents still waiting to be imported
+    // are left alone: this scan doesn't rebuild them, so wiping them here
+    // would make them unsearchable.
+    const KEEP = ["document", "google-calendar", "paperless", "custom_ocr"];
     await prisma.indexedFile.deleteMany({ where: { source: { notIn: KEEP } } });
     await prisma.documentChunk.deleteMany({
       where: { source: { notIn: KEEP } },
     });
     await prisma.$executeRaw`UPDATE "GoodreadsBook" SET "lastEmbedded" = NULL`;
-    console.log("✅ Cleared file, Paperless and Goodreads index entries.");
+    console.log("✅ Cleared file and Goodreads index entries.");
 
     console.log("Running full re-scan...");
     const result = await scanAllFiles();

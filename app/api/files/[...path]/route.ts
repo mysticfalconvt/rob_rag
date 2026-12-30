@@ -20,13 +20,11 @@ export async function GET(
     const decodedPath = path
       .map((segment) => decodeURIComponent(segment))
       .join("/");
-    // For Paperless, Goodreads, Calendar, and Uploaded OCR paths, they come as a single encoded segment
-    // We need to handle both cases: already has leading slash or needs one
+    // Goodreads and Calendar paths (linked from chat citations) come as a
+    // single encoded segment; local paths may or may not have a leading slash
     const filePath =
       decodedPath.startsWith("/") ||
-      decodedPath.startsWith("paperless:") ||
       decodedPath.startsWith("goodreads:") ||
-      decodedPath.startsWith("uploaded:") ||
       decodedPath.startsWith("calendar/")
         ? decodedPath
         : `/${decodedPath}`;
@@ -260,143 +258,19 @@ ${book.privateNotes ? `## Private Notes\n\n${book.privateNotes}` : ""}
       );
     }
 
-    // Check if this is a Paperless or Custom OCR document
+    // Paperless documents and old vision-OCR uploads now live in the
+    // document library; leftover rows are only waiting to be imported.
     if (
       fileRecord.source === "paperless" ||
       fileRecord.source === "custom_ocr"
     ) {
-      // If this is a custom OCR document, use the custom OCR output
-      if (
-        fileRecord.source === "custom_ocr" &&
-        fileRecord.ocrOutputPath &&
-        fileRecord.customOcrStatus === "completed"
-      ) {
-        try {
-          const ocrContent = await fs.readFile(
-            fileRecord.ocrOutputPath,
-            "utf-8",
-          );
-
-          // Get Paperless settings for URL
-          const settings = await prisma.settings.findUnique({
-            where: { id: "singleton" },
-          });
-          const displayUrl =
-            settings?.paperlessExternalUrl || settings?.paperlessUrl || "";
-
-          // Parse tags
-          let tags: string[] = [];
-          if (fileRecord.paperlessTags) {
-            try {
-              tags = JSON.parse(fileRecord.paperlessTags);
-            } catch (e) {
-              console.error("Error parsing tags:", e);
-            }
-          }
-
-          // Parse extracted tags
-          let extractedTags: string[] = [];
-          if (fileRecord.extractedTags) {
-            extractedTags = fileRecord.extractedTags.split("|").filter(Boolean);
-          }
-
-          return NextResponse.json({
-            fileId: fileRecord.id,
-            fileName:
-              fileRecord.paperlessTitle ||
-              filePath.split("/").pop() ||
-              "Untitled Document",
-            filePath,
-            fileType: "md",
-            content: ocrContent,
-            source: "custom_ocr",
-            paperlessId: fileRecord.paperlessId,
-            paperlessUrl:
-              displayUrl && fileRecord.paperlessId
-                ? `${displayUrl}/documents/${fileRecord.paperlessId}`
-                : undefined,
-            tags: fileRecord.documentTags.map((dt) => ({
-              id: dt.tag.id,
-              name: dt.tag.name,
-              status: dt.tag.status,
-              color: dt.tag.color,
-            })),
-            metadata: {
-              size: ocrContent.length,
-              lastModified: fileRecord.lastModified,
-              chunkCount: fileRecord.chunkCount,
-              lastIndexed: fileRecord.lastIndexed,
-              extractedDate: fileRecord.extractedDate,
-              extractedTags,
-              documentType: fileRecord.documentType,
-              documentSummary: fileRecord.documentSummary,
-              originalDocPath: fileRecord.originalDocPath,
-            },
-            paperlessTags: tags,
-            paperlessCorrespondent: fileRecord.paperlessCorrespondent,
-          });
-        } catch (error) {
-          console.error("Error reading OCR output:", error);
-          // Fall through to regular paperless content
-        }
-      }
-
-      // Get Paperless settings
-      const settings = await prisma.settings.findUnique({
-        where: { id: "singleton" },
-      });
-
-      // Fetch content from Paperless
-      const { getPaperlessClient } = await import("@/lib/paperless");
-      const client = await getPaperlessClient();
-
-      if (!client || !fileRecord.paperlessId) {
-        return NextResponse.json(
-          { error: "Paperless-ngx not configured" },
-          { status: 500 },
-        );
-      }
-
-      const content = await client.getDocumentContent(fileRecord.paperlessId);
-      // Use external URL if available, otherwise fall back to API URL
-      const displayUrl =
-        settings?.paperlessExternalUrl || settings?.paperlessUrl || "";
-
-      // Parse tags
-      let tags: string[] = [];
-      if (fileRecord.paperlessTags) {
-        try {
-          tags = JSON.parse(fileRecord.paperlessTags);
-        } catch (e) {
-          console.error("Error parsing tags:", e);
-        }
-      }
-
-      return NextResponse.json({
-        fileId: fileRecord.id,
-        fileName:
-          fileRecord.paperlessTitle || `Document ${fileRecord.paperlessId}`,
-        filePath,
-        fileType: "paperless",
-        content,
-        source: "paperless",
-        paperlessId: fileRecord.paperlessId,
-        paperlessUrl: `${displayUrl}/documents/${fileRecord.paperlessId}`,
-        paperlessTags: tags,
-        paperlessCorrespondent: fileRecord.paperlessCorrespondent,
-        tags: fileRecord.documentTags.map((dt) => ({
-          id: dt.tag.id,
-          name: dt.tag.name,
-          status: dt.tag.status,
-          color: dt.tag.color,
-        })),
-        metadata: {
-          size: content.length,
-          lastModified: fileRecord.lastModified,
-          chunkCount: fileRecord.chunkCount,
-          lastIndexed: fileRecord.lastIndexed,
+      return NextResponse.json(
+        {
+          error:
+            "This document has moved to the document library. Import or migrate it from Documents → Manage.",
         },
-      });
+        { status: 404 },
+      );
     }
 
     // Local file handling

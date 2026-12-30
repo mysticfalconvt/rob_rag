@@ -1,6 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { config, getActiveConfig } from "@/lib/config";
-import { getPaperlessClient } from "@/lib/paperless";
+import { PaperlessClient } from "@/lib/documents/paperlessImport";
 import prisma from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
 import { isStorageConfigured } from "@/lib/storage";
@@ -41,22 +41,20 @@ export async function GET(req: NextRequest) {
       | "disconnected"
       | "not_configured"
       | "disabled" = "not_configured";
+    // Paperless is only used for importing into the library; the import
+    // client tries the internal URL, then the external one
     const paperlessEnabled = Boolean(settings?.paperlessEnabled);
-    try {
-      if (settings?.paperlessUrl && settings.paperlessApiToken) {
-        if (!settings.paperlessEnabled) {
-          paperlessStatus = "disabled";
-        } else {
-          const client = await getPaperlessClient();
-          paperlessStatus =
-            client && (await client.testConnection())
-              ? "connected"
-              : "disconnected";
-        }
+    if (
+      settings?.paperlessApiToken &&
+      (settings.paperlessUrl || settings.paperlessExternalUrl)
+    ) {
+      try {
+        await PaperlessClient.fromSettings();
+        paperlessStatus = "connected";
+      } catch (e) {
+        console.error("Paperless-ngx check failed:", e);
+        paperlessStatus = "disconnected";
       }
-    } catch (e) {
-      console.error("Paperless-ngx check failed:", e);
-      paperlessStatus = "disconnected";
     }
 
     const goodreadsUsers = await prisma.goodreadsUser.findMany({

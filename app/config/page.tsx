@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import AssistantConfiguration from "@/components/AssistantConfiguration";
 import ContextWindowSettings from "@/components/ContextWindowSettings";
-import CustomOcrConfiguration from "@/components/CustomOcrConfiguration";
+import VisionModelConfiguration from "@/components/VisionModelConfiguration";
 import EmailConfiguration from "@/components/EmailConfiguration";
 import GithubConfiguration from "@/components/GithubConfiguration";
 import GoodreadsIntegration from "@/components/GoodreadsIntegration";
@@ -40,7 +40,6 @@ interface Settings {
   paperlessExternalUrl: string | null;
   paperlessEnabled: boolean;
   paperlessConfigured: boolean;
-  customOcrEnabled: boolean;
   portainerUrl: string | null;
   portainerEndpointId: number;
   portainerEnabled: boolean;
@@ -80,7 +79,6 @@ export default function ConfigPage() {
   const [selectedChatModel, setSelectedChatModel] = useState("");
   const [selectedFastChatModel, setSelectedFastChatModel] = useState("");
   const [selectedVisionModel, setSelectedVisionModel] = useState("");
-  const [customOcrEnabled, setCustomOcrEnabled] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
   // Restore the active tab from the ?tab= query param on load. Done client-side
@@ -161,7 +159,6 @@ export default function ConfigPage() {
         setSelectedChatModel(data.chatModel);
         setSelectedFastChatModel(data.fastChatModel || "");
         setSelectedVisionModel(data.visionModel || "");
-        setCustomOcrEnabled(data.customOcrEnabled || false);
         setPaperlessUrl(data.paperlessUrl || "");
         setPaperlessExternalUrl(data.paperlessExternalUrl || "");
         setPaperlessEnabled(data.paperlessEnabled || false);
@@ -228,7 +225,7 @@ export default function ConfigPage() {
           "Changing the embedding model will require re-indexing ALL documents.\n" +
           "Different embedding models produce incompatible vector representations.\n\n" +
           "Afterwards, on the Status page under Reindex by Source, reindex every source:\n" +
-          "Document library, Notes & files, Goodreads, Google Calendar (and Paperless if used).\n" +
+          "Document library, Notes & files, Goodreads and Google Calendar.\n" +
           "Search results will be poor until that finishes.\n\n" +
           "Are you sure you want to continue?",
       );
@@ -247,7 +244,6 @@ export default function ConfigPage() {
           fastChatModel: selectedFastChatModel || null,
           visionModel: selectedVisionModel || null,
           embeddingModelDimension: 1024,
-          customOcrEnabled,
         }),
       });
 
@@ -286,11 +282,10 @@ export default function ConfigPage() {
           chatModel: selectedChatModel,
           visionModel: selectedVisionModel || null,
           embeddingModelDimension: 1024,
-          customOcrEnabled,
           paperlessUrl,
           paperlessExternalUrl: paperlessExternalUrl || undefined,
           paperlessApiToken: paperlessApiToken || undefined,
-          paperlessEnabled: true,
+          paperlessEnabled,
         }),
       });
 
@@ -326,7 +321,6 @@ export default function ConfigPage() {
           chatModel: selectedChatModel,
           visionModel: selectedVisionModel || null,
           embeddingModelDimension: 1024,
-          customOcrEnabled,
           paperlessUrl: paperlessUrl || null,
           paperlessExternalUrl: paperlessExternalUrl || null,
           paperlessApiToken: paperlessApiToken || undefined,
@@ -365,7 +359,6 @@ export default function ConfigPage() {
           chatModel: selectedChatModel,
           embeddingModelDimension: 1024,
           visionModel: selectedVisionModel || null,
-          customOcrEnabled,
         }),
       });
 
@@ -798,12 +791,10 @@ export default function ConfigPage() {
                   onSave={handleSaveSettings}
                 />
 
-                <CustomOcrConfiguration
+                <VisionModelConfiguration
                   visionModels={visionModels}
                   selectedVisionModel={selectedVisionModel}
-                  customOcrEnabled={customOcrEnabled}
                   onVisionModelChange={setSelectedVisionModel}
-                  onEnabledChange={setCustomOcrEnabled}
                   onSave={handleSaveOcrSettings}
                   isSaving={isSaving}
                 />

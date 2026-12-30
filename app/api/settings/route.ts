@@ -26,7 +26,6 @@ export async function GET(req: NextRequest) {
         paperlessExternalUrl: null,
         paperlessEnabled: false,
         paperlessConfigured: false,
-        customOcrEnabled: false,
         portainerUrl: null,
         portainerEndpointId: 1,
         portainerEnabled: false,
@@ -52,7 +51,6 @@ export async function GET(req: NextRequest) {
       paperlessExternalUrl: settings.paperlessExternalUrl,
       paperlessEnabled: settings.paperlessEnabled,
       paperlessConfigured: !!settings.paperlessApiToken,
-      customOcrEnabled: settings.customOcrEnabled,
       syncedFilesConfig: settings.syncedFilesConfig,
       dailySyncTime: settings.dailySyncTime,
       portainerUrl: settings.portainerUrl,
@@ -93,7 +91,6 @@ export async function POST(req: NextRequest) {
       paperlessExternalUrl,
       paperlessApiToken,
       paperlessEnabled,
-      customOcrEnabled,
       syncedFilesConfig,
       dailySyncTime,
       portainerUrl,
@@ -194,9 +191,6 @@ export async function POST(req: NextRequest) {
     if (paperlessEnabled !== undefined) {
       updateData.paperlessEnabled = paperlessEnabled;
     }
-    if (customOcrEnabled !== undefined) {
-      updateData.customOcrEnabled = customOcrEnabled;
-    }
 
     // Handle Portainer settings
     if (portainerUrl !== undefined) {
@@ -277,7 +271,6 @@ export async function POST(req: NextRequest) {
           paperlessExternalUrl: paperlessExternalUrl || null,
           paperlessApiToken: paperlessApiToken || null,
           paperlessEnabled: paperlessEnabled || false,
-          customOcrEnabled: customOcrEnabled || false,
         },
       });
     }
@@ -292,7 +285,6 @@ export async function POST(req: NextRequest) {
       paperlessExternalUrl: settings.paperlessExternalUrl,
       paperlessEnabled: settings.paperlessEnabled,
       paperlessConfigured: !!settings.paperlessApiToken,
-      customOcrEnabled: settings.customOcrEnabled,
       syncedFilesConfig: settings.syncedFilesConfig,
       dailySyncTime: settings.dailySyncTime,
       portainerUrl: settings.portainerUrl,

@@ -4,15 +4,11 @@ import Link from "next/link";
 import styles from "./FilesHeader.module.css";
 
 interface FilesHeaderProps {
-  isScanning: boolean;
-  onUpload: (e: React.ChangeEvent<HTMLInputElement>) => void;
   searchQuery: string;
   onSearchChange: (query: string) => void;
 }
 
 export default function FilesHeader({
-  isScanning,
-  onUpload,
   searchQuery,
   onSearchChange,
 }: FilesHeaderProps) {

@@ -280,8 +280,8 @@ Examples of user request → query transformation:
   → query: "check email" (simple task)
 - User: "Every Friday at 5pm to review my week"
   → query: "What happened this week? Summarize my calendar events and documents."
-- User: "Every weekday at 9am, show me unread Paperless documents"
-  → query: "What are my recent unread Paperless documents?"`,
+- User: "Every weekday at 9am, show me documents added yesterday"
+  → query: "What documents were added to my library yesterday?"`,
   schema: z.object({
     time_expression: z
       .string()

@@ -1,9 +1,11 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { INDEX_JOB } from "@/lib/documents/constants";
-import { indexFile, scanPaperlessDocuments } from "@/lib/indexer";
+import { indexFile } from "@/lib/indexer";
 import { enqueueJob } from "@/lib/jobs/queue";
 import prisma from "@/lib/prisma";
 import { requireAdmin } from "@/lib/session";
+
+const FILE_SOURCES = ["synced", "local", "uploaded", "user_note"];
 
 export async function POST(req: NextRequest) {
   try {
@@ -13,7 +15,6 @@ export async function POST(req: NextRequest) {
 
     const SOURCES = [
       "synced",
-      "paperless",
       "goodreads",
       "google-calendar",
       "document",
@@ -101,22 +102,13 @@ export async function POST(req: NextRequest) {
         message: `Reindexed ${totalBooks} Goodreads books`,
         count: totalBooks,
       });
-    } else if (source === "paperless") {
-      // Reindex Paperless documents
-      const result = await scanPaperlessDocuments();
-
-      return NextResponse.json({
-        success: true,
-        message: `Reindexed Paperless documents`,
-        ...result,
-      });
     } else {
       // Notes & files from the synced folder, or every file that failed
       const files = await prisma.indexedFile.findMany({
         where:
           source === "failed"
-            ? { status: "error" }
-            : { source: { in: ["synced", "local", "uploaded", "user_note"] } },
+            ? { status: "error", source: { in: FILE_SOURCES } }
+            : { source: { in: FILE_SOURCES } },
       });
 
       let indexed = 0;

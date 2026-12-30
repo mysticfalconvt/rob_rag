@@ -55,11 +55,11 @@ export const CAPABILITY_GROUPS: CapabilityGroup[] = [
   {
     // Key kept as "paperless" so existing per-user policies keep working
     key: "paperless",
-    label: "Documents (library and Paperless)",
+    label: "Documents (library)",
     description:
       "Scanned/archived documents (bills, records, statements). Also removes document content from knowledge-base search.",
     tools: ["search_documents", "get_document"],
-    prefixes: ["search_paperless_"],
+    // Includes Paperless documents still waiting to be imported
     ragSources: ["document", "paperless", "custom_ocr"],
   },
   {

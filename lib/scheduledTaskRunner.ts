@@ -255,9 +255,11 @@ async function runAutoSync(task: ScheduledTask): Promise<TaskOutcome> {
   let syncResult: Record<string, unknown>;
 
   if (task.syncSource === "paperless") {
-    const { runScheduledSync } = await import("./paperlessSync");
-    await runScheduledSync();
-    syncResult = { status: "success", message: "Paperless sync completed" };
+    // Paperless is imported by the daily sync now (Config → Daily sync)
+    syncResult = {
+      status: "skipped",
+      message: "Paperless is imported by the daily sync",
+    };
   } else if (task.syncSource === "google-calendar") {
     throw new Error("Google Calendar auto-sync not yet implemented");
   } else if (task.syncSource === "goodreads") {

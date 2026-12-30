@@ -76,7 +76,8 @@ export function analyzeQuery(query: string): QueryAnalysis {
   } else if (docMatches.length > 0 && bookMatches.length === 0) {
     queryType = "document";
     confidence = Math.min(0.9, 0.6 + docMatches.length * 0.15);
-    suggestedSources = ["paperless", "uploaded", "synced"];
+    // "paperless" covers documents not yet imported into the library
+    suggestedSources = ["document", "paperless", "uploaded", "synced"];
   } else if (bookMatches.length > 0 && docMatches.length > 0) {
     queryType = "mixed";
     confidence = 0.7;

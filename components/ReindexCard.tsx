@@ -5,8 +5,6 @@ import styles from "./ReindexCard.module.css";
 interface ReindexCardProps {
   documents?: number;
   files?: number;
-  paperlessDocuments?: number;
-  paperlessEnabled?: boolean;
   goodreadsBooks?: number;
   calendarEvents?: number;
   isReindexing: string | null;
@@ -17,8 +15,6 @@ interface ReindexCardProps {
 export default function ReindexCard({
   documents,
   files,
-  paperlessDocuments,
-  paperlessEnabled,
   goodreadsBooks,
   calendarEvents,
   isReindexing,
@@ -50,13 +46,6 @@ export default function ReindexCard({
       <div className={styles.reindexButtons}>
         {button("document", "Document library", "fa-folder-open", documents)}
         {button("synced", "Notes & files", "fa-sticky-note", files)}
-        {paperlessEnabled &&
-          button(
-            "paperless",
-            "Paperless, not yet imported",
-            "fa-file-archive",
-            paperlessDocuments,
-          )}
         {goodreadsBooks !== undefined &&
           goodreadsBooks > 0 &&
           button("goodreads", "Goodreads", "fa-book", goodreadsBooks)}

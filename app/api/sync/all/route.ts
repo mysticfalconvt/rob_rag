@@ -19,7 +19,7 @@ export async function POST(req: NextRequest) {
       message: "Sync completed",
       calendar: result.calendar,
       goodreads: result.goodreads,
-      paperless: result.paperless,
+      paperlessImportStarted: result.paperlessImportStarted,
       staleFilesRemoved: result.staleFilesRemoved,
     });
   } catch (error) {

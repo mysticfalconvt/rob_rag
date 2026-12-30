@@ -157,7 +157,6 @@ model Settings {
   paperlessExternalUrl    String?
   paperlessApiToken       String?
   paperlessEnabled        Boolean   @default(false)
-  customOcrEnabled        Boolean   @default(false)
   ragSystemPrompt         String?
   noSourcesSystemPrompt   String?
   titleGenerationPrompt   String?
@@ -242,23 +241,6 @@ model GoodreadsSource {
   user         GoodreadsUser @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
-}
-
-model OcrJob {
-  id          String    @id @default(uuid())
-  paperlessId Int
-  status      String // pending, processing, completed, failed
-  progress    Int       @default(0)
-  error       String?
-  visionModel String
-  createdAt   DateTime  @default(now())
-  startedAt   DateTime?
-  completedAt DateTime?
-  updatedAt   DateTime  @updatedAt
-
-  @@index([paperlessId])
-  @@index([status])
-  @@index([createdAt])
 }
 
 model GoodreadsBook {
