@@ -135,9 +135,10 @@ export function buildExtractionPrompt(
 Today's date: ${context.today.toISOString().slice(0, 10)}
 ${context.filename ? `Original filename: ${context.filename}\n` : ""}${context.capturedAt ? `Photo/scan taken: ${context.capturedAt.toISOString().slice(0, 10)}\n` : ""}${vocab.householdAddress ? `Household address: ${vocab.householdAddress}\n` : ""}${hintLines.length ? `\nVALUES FROM THE PREVIOUS FILING SYSTEM (often right, sometimes wrong or machine-generated; verify against the document):\n${hintLines.join("\n")}\n` : ""}
 FIELDS
-- title: short and specific, e.g. "Chase Visa statement - March 2025", "Dr. Patel visit summary", "2024 W-2 from Acme". No file extensions.
+- title: short and specific, e.g. "Chase Visa statement - March 2025", "Dr. Patel visit summary", "2024 W-2 - Rob - Acme". No file extensions. Write any date in the title as month name and year, matching documentDate. When the same kind of document exists per person (W-2, report card, vaccination record, license), include the person's first name. Spell household names exactly as in HOUSEHOLD PEOPLE even if the scan misreads them.
 - documentType: exactly one name from DOCUMENT TYPES. Use "other" if nothing fits.
 - documentDate: the date the document was issued/written/printed, as YYYY-MM-DD. Not the due date, not today's date, not the photo date. Dates are US style (MM/DD/YYYY) unless clearly otherwise. null if the document shows no date.
+  Year-end tax forms (W-2, 1099, 1098) without an issue date: use December 31 of the tax year with medium confidence.
 - dateConfidence: high = explicit full date on the document; medium = inferred (e.g. statement period end, month and year only -> use the 1st); low = guess.
 - correspondent: the organization or person the document is FROM (sender, issuer, store, provider). Reuse a name from KNOWN CORRESPONDENTS when it is the same entity (e.g. "JPMorgan Chase Bank, N.A." -> "Chase"). Otherwise give the short common name ("Green Mountain Power", not "Green Mountain Power Corporation"). null if unknown.
 - people: who the document is FOR or ABOUT, chosen only from HOUSEHOLD PEOPLE (match names and aliases on the document; mail to the household address with no name -> []). Never invent people.
@@ -145,8 +146,9 @@ FIELDS
 - newTag / newTagDescription: only if an important cross-cutting topic is missing from AVAILABLE TAGS (lowercase, 1-3 words, e.g. "home renovation"). Otherwise null. Rarely needed.
 - summary: 1-3 sentences: what it is, key facts (amounts, dates, account or policy type), and any action needed.
 - language: ISO code, e.g. "en".
-- amount / currency: the main total, balance or amount due, if any; else null.
-- dueDate / expirationDate: YYYY-MM-DD if the document states one; else null.
+- amount / currency: the main total, balance or amount due, if any; for tax forms the main income figure (W-2 box 1 wages, 1099 total, 1098 interest paid); else null.
+- dueDate: YYYY-MM-DD only for a payment or action deadline; else null.
+- expirationDate: YYYY-MM-DD when something stops being valid (passes, licenses, policies, IDs); else null. Never copy the same date into both.
 
 DOCUMENT TYPES
 ${list(types)}

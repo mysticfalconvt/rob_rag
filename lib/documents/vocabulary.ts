@@ -231,6 +231,35 @@ function escapeRegex(s: string): string {
  * person) or that are junk. These are never offered to or accepted from the
  * tagger, which keeps the tag list small and meaningful.
  */
+/** Levenshtein distance, capped: returns max+1 as soon as it is exceeded. */
+function editDistance(a: string, b: string, max: number): number {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let rowMin = i;
+    for (let j = 1; j <= b.length; j++) {
+      const v = Math.min(
+        prev[j] + 1,
+        cur[j - 1] + 1,
+        prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+      cur.push(v);
+      rowMin = Math.min(rowMin, v);
+    }
+    if (rowMin > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+/** Close misspelling of a name ("braondon sanderson"), for longer names only. */
+function nearName(norm: string, name: string): boolean {
+  return (
+    norm.length >= 8 && name.length >= 8 && editDistance(norm, name, 2) <= 2
+  );
+}
+
 export function isRedundantTag(
   name: string,
   vocab: Pick<Vocabulary, "types" | "correspondents" | "people">,
@@ -252,6 +281,7 @@ export function isRedundantTag(
   for (const c of vocab.correspondents) {
     const names = [c.name, ...c.aliases];
     if (names.some((n) => normalizeName(n) === norm)) return true;
+    if (names.some((n) => nearName(norm, normalizeName(n)))) return true;
     // "community bank" for "Community National Bank"
     if (
       rawWords.length >= 2 &&
@@ -267,6 +297,7 @@ export function isRedundantTag(
   for (const p of vocab.people) {
     const names = [p.name, ...p.aliases].map(normalizeName).filter(Boolean);
     if (names.includes(norm)) return true;
+    if (names.some((n) => nearName(norm, n))) return true;
     // Any first name or alias, alone or with a surname: "kathy boskind"
     const firsts = new Set(names.map((n) => n.split(" ")[0]));
     if (tokens.length <= 3 && firsts.has(tokens[0])) return true;
