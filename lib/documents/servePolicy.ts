@@ -38,6 +38,8 @@ export function servePolicyFor(
   const mime = (storedMime || "").split(";")[0].trim().toLowerCase();
   const headers: Record<string, string> = {
     "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "SAMEORIGIN",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
   };
 
   if (mime === "application/pdf") {
@@ -50,7 +52,8 @@ export function servePolicyFor(
     };
   }
 
-  headers["Content-Security-Policy"] = "sandbox; default-src 'none'";
+  headers["Content-Security-Policy"] =
+    "sandbox; default-src 'none'; frame-ancestors 'self'";
 
   if (INLINE_IMAGE_TYPES.has(mime)) {
     return {

@@ -49,7 +49,10 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
-        source: "/:path*",
+        // Everything except stored originals: Next.js won't let a route
+        // override a header set here, and the file route sends its own
+        // per-type CSP (sandbox for anything that isn't a PDF).
+        source: "/:path((?!api/library/documents/[^/]+/file$).*)",
         headers: securityHeaders,
       },
       {
