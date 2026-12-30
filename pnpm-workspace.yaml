@@ -19,3 +19,7 @@ ignoredBuiltDependencies:
 overrides:
   effect@<3.22.1: ^3.22.1
   deepmerge-ts@<8.0.0: ^8.0.0
+  # mailparser -> html-to-text -> htmlparser2 -> domutils: DoS on deeply
+  # nested HTML (GHSA-qx47-vpjg-465w and related). Verified mailparser still
+  # converts HTML mail to text with domutils 4.
+  domutils@<4.1.0: ^4.1.0

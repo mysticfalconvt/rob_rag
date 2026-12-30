@@ -8,7 +8,10 @@ import remarkGfm from "remark-gfm";
 import FileViewerHeader from "@/components/FileViewerHeader";
 import FileMetadata from "@/components/FileMetadata";
 import DocumentTags from "@/components/DocumentTags";
-import { useFileHighlight } from "@/hooks/useFileHighlight";
+import {
+  isMarkdownFileType,
+  useFileHighlight,
+} from "@/hooks/useFileHighlight";
 import styles from "./page.module.css";
 
 interface Tag {
@@ -50,7 +53,7 @@ function FileViewerPageContent() {
   const [error, setError] = useState<string | null>(null);
 
   const chunkText = searchParams.get("chunk");
-  const highlightedContent = useFileHighlight(
+  const highlight = useFileHighlight(
     fileData?.content || "",
     fileData?.fileType || "",
     chunkText,
@@ -85,26 +88,13 @@ function FileViewerPageContent() {
   useEffect(() => {
     if (!chunkText || !contentRef.current || !fileData) return;
 
-    const isMarkdown =
-      fileData.fileType === "md" || fileData.fileType === "markdown";
-
-    if (isMarkdown) {
+    if (isMarkdownFileType(fileData.fileType)) {
       const timer = setTimeout(() => {
         const contentElement = contentRef.current;
         if (!contentElement) return;
-
-        const innerHTML = contentElement.innerHTML;
-
-        if (
-          innerHTML.includes("⟪HIGHLIGHT_START⟫") &&
-          innerHTML.includes("⟪HIGHLIGHT_END⟫")
-        ) {
-          const newHTML = innerHTML
-            .replace("⟪HIGHLIGHT_START⟫", '<mark id="highlighted-chunk">')
-            .replace("⟪HIGHLIGHT_END⟫", "</mark>");
-
-          contentElement.innerHTML = newHTML;
-
+        // Swap the text markers for a <mark> using DOM text nodes only (no
+        // innerHTML), so document content can never become markup.
+        if (markHighlightMarkers(contentElement)) {
           setTimeout(() => {
             const mark = document.getElementById("highlighted-chunk");
             if (mark) {
@@ -153,11 +143,7 @@ function FileViewerPageContent() {
     );
   }
 
-  const isMarkdown =
-    fileData.fileType === "md" ||
-    fileData.fileType === "markdown" ||
-    fileData.fileType === "goodreads" ||
-    fileData.fileType === "google-calendar";
+  const isMarkdown = isMarkdownFileType(fileData.fileType);
 
   return (
     <div className={styles.container}>
@@ -184,20 +170,71 @@ function FileViewerPageContent() {
         {isMarkdown ? (
           <div className={styles.markdown}>
             <ReactMarkdown remarkPlugins={[remarkGfm]}>
-              {highlightedContent || fileData.content}
+              {highlight.markdown || fileData.content}
             </ReactMarkdown>
           </div>
         ) : (
-          <pre
-            className={styles.plainText}
-            dangerouslySetInnerHTML={{
-              __html: highlightedContent || fileData.content,
-            }}
-          />
+          <pre className={styles.plainText}>
+            {highlight.segments ? (
+              <>
+                {highlight.segments.before}
+                <mark id="highlighted-chunk">{highlight.segments.chunk}</mark>
+                {highlight.segments.after}
+              </>
+            ) : (
+              fileData.content
+            )}
+          </pre>
         )}
       </div>
     </div>
   );
+}
+
+const HIGHLIGHT_START = "⟪HIGHLIGHT_START⟫";
+const HIGHLIGHT_END = "⟪HIGHLIGHT_END⟫";
+
+/**
+ * Replace the highlight markers in rendered markdown with a <mark>. Works on
+ * text nodes only. When both markers are in the same text node the chunk is
+ * wrapped; otherwise an empty <mark> anchor is placed at the start.
+ */
+function markHighlightMarkers(root: HTMLElement): boolean {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let startNode: Text | null = null;
+  let endNode: Text | null = null;
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const text = n as Text;
+    if (!startNode && text.data.includes(HIGHLIGHT_START)) startNode = text;
+    if (startNode && text.data.includes(HIGHLIGHT_END)) {
+      endNode = text;
+      break;
+    }
+  }
+  if (!startNode) return false;
+
+  const mark = document.createElement("mark");
+  mark.id = "highlighted-chunk";
+  const startIdx = startNode.data.indexOf(HIGHLIGHT_START);
+  if (endNode === startNode) {
+    const endIdx = startNode.data.indexOf(HIGHLIGHT_END);
+    const before = startNode.data.slice(0, startIdx);
+    const chunk = startNode.data.slice(
+      startIdx + HIGHLIGHT_START.length,
+      endIdx,
+    );
+    const after = startNode.data.slice(endIdx + HIGHLIGHT_END.length);
+    mark.textContent = chunk;
+    startNode.data = before;
+    startNode.after(mark, document.createTextNode(after));
+    return true;
+  }
+  const before = startNode.data.slice(0, startIdx);
+  const rest = startNode.data.slice(startIdx + HIGHLIGHT_START.length);
+  startNode.data = before;
+  startNode.after(mark, document.createTextNode(rest));
+  if (endNode) endNode.data = endNode.data.replace(HIGHLIGHT_END, "");
+  return true;
 }
 
 export default function FileViewerPage() {

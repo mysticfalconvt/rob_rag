@@ -25,11 +25,11 @@ FROM node:22-alpine AS runner
 
 WORKDIR /app
 
-# Install OpenSSL and other required dependencies for Prisma.
-# GraphicsMagick and Ghostscript serve the legacy pdf2pic OCR path; the document
+# Install OpenSSL and other required dependencies for Prisma. The document
 # library renders PDFs with pdfjs + @napi-rs/canvas, which needs fonts for PDFs
-# that do not embed theirs.
-RUN apk add --no-cache openssl libc6-compat graphicsmagick ghostscript fontconfig ttf-liberation
+# that do not embed theirs. su-exec lets the entrypoint drop root before
+# starting the app.
+RUN apk add --no-cache openssl libc6-compat fontconfig ttf-liberation su-exec
 
 # pnpm via corepack, pinned by package.json (packageManager)
 RUN corepack enable
@@ -52,8 +52,11 @@ COPY --from=builder /app/.next ./.next
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/next.config.ts ./next.config.ts
 
-# Create necessary directories for volumes
-RUN mkdir -p /app/documents/File\ Uploads /app/documents/Sync\ Files /app/documents/Custom_Docs/originals /app/documents/Custom_Docs/markdown /app/prisma
+# Create necessary directories for volumes. The app runs as the unprivileged
+# "node" user (or PUID/PGID, see docker-entrypoint.sh): it owns the paths it
+# writes to (Prisma schema copy, Next.js cache, the default documents folder).
+RUN mkdir -p /app/documents/File\ Uploads /app/documents/Sync\ Files /app/documents/Custom_Docs/originals /app/documents/Custom_Docs/markdown /app/prisma /app/.next/cache \
+  && chown -R node:node /app/prisma /app/.next /app/documents
 
 # Set environment variables
 ENV NODE_ENV=production

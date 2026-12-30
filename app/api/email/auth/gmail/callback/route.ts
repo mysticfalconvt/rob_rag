@@ -1,6 +1,8 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { google } from "googleapis";
 import prisma from "@/lib/prisma";
+import { consumeOAuthState } from "@/lib/oauthState";
+import { requireAuth } from "@/lib/session";
 
 /**
  * GET /api/email/auth/gmail/callback
@@ -11,7 +13,7 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const code = searchParams.get("code");
     const error = searchParams.get("error");
-    const accountId = searchParams.get("state"); // accountId passed through state
+    const state = searchParams.get("state");
 
     // Determine origin for redirect
     const forwardedHost = req.headers.get("x-forwarded-host");
@@ -37,9 +39,27 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    if (!code || !accountId) {
+    if (!code || !state) {
       return NextResponse.redirect(
-        `${origin}/config?email_auth=error&message=${encodeURIComponent("Missing authorization code or account ID")}`
+        `${origin}/config?email_auth=error&message=${encodeURIComponent("Missing authorization code or state")}`
+      );
+    }
+
+    // The flow must have been started by this signed-in user in this browser;
+    // the account id comes from the session, not from the URL.
+    let session: Awaited<ReturnType<typeof requireAuth>>;
+    try {
+      session = await requireAuth(req);
+    } catch {
+      return NextResponse.redirect(
+        `${origin}/config?email_auth=error&message=${encodeURIComponent("Sign in to connect Gmail")}`
+      );
+    }
+    const pending = await consumeOAuthState("gmail", state, session.user.id);
+    const accountId = pending?.bound;
+    if (!accountId) {
+      return NextResponse.redirect(
+        `${origin}/config?email_auth=error&message=${encodeURIComponent("Gmail sign-in expired or did not match. Try again.")}`
       );
     }
 
@@ -73,7 +93,7 @@ export async function GET(req: NextRequest) {
       where: { id: accountId },
     });
 
-    if (!account) {
+    if (!account || account.userId !== session.user.id) {
       return NextResponse.redirect(
         `${origin}/config?email_auth=error&message=${encodeURIComponent("Email account not found")}`
       );

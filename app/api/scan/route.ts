@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { scanAllFiles } from "@/lib/indexer";
-import { requireAuth } from "@/lib/session";
+import { adminOnlyResponse } from "@/lib/session";
 
 export async function POST(req: NextRequest) {
   try {
-    await requireAuth(req);
+    // Admin only
+    const denied = await adminOnlyResponse(req);
+    if (denied) return denied;
     const result = await scanAllFiles();
     return NextResponse.json(result);
   } catch (error) {

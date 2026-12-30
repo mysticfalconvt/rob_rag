@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { autoLinkGoodreadsUsers } from "@/lib/people";
-import { requireAdmin, requireAuth } from "@/lib/session";
+import { adminOnlyResponse, requireAdmin, requireAuth } from "@/lib/session";
 import prisma from "@/lib/prisma";
 
 export async function GET(req: NextRequest) {
@@ -30,7 +30,9 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    await requireAuth(req);
+    // Admin only
+    const denied = await adminOnlyResponse(req);
+    if (denied) return denied;
     const { name, email } = await req.json();
 
     if (!name) {

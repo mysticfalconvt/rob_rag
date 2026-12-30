@@ -10,6 +10,15 @@ export interface ActivityStep {
   status: "running" | "done" | "error";
 }
 
+export interface SaveProposalDraft {
+  decision: "memory" | "skill";
+  name?: string;
+  description?: string;
+  body?: string;
+  type?: string;
+  whenToUse?: string;
+}
+
 interface Message {
   role: "user" | "assistant";
   content: string;
@@ -31,6 +40,10 @@ export function useChat(
   const [abortControllerRef, setAbortController] =
     useState<AbortController | null>(null);
   const readerRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(
+    null,
+  );
+  // A memory/skill the agent proposed saving; the page asks the user.
+  const [saveProposal, setSaveProposal] = useState<SaveProposalDraft | null>(
     null,
   );
 
@@ -186,6 +199,8 @@ export function useChat(
             });
           }
           patchLast({ steps });
+        } else if (ev.type === "save_proposal" && ev.draft) {
+          setSaveProposal(ev.draft as SaveProposalDraft);
         } else if (ev.type === "sources") {
           markRunningDone();
           patchLast({ sources: ev.sources, steps });
@@ -282,5 +297,7 @@ export function useChat(
     currentConversationId,
     sendMessage,
     cancelRequest,
+    saveProposal,
+    clearSaveProposal: () => setSaveProposal(null),
   };
 }

@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { scanAllFiles } from "@/lib/indexer";
 import prisma from "@/lib/prisma";
-import { requireAuth } from "@/lib/session";
+import { adminOnlyResponse } from "@/lib/session";
 
 export async function POST(request: NextRequest) {
   try {
-    await requireAuth(request);
+    // Admin only
+    const denied = await adminOnlyResponse(request);
+    if (denied) return denied;
     const { source } = await request.json();
 
     if (!source) {

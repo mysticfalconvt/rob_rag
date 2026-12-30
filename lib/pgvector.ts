@@ -54,7 +54,26 @@ async function applyHnswTuning(tx: {
  * @returns String in format "[0.1,0.2,...]" for use in SQL
  */
 export function embeddingToSql(embedding: number[]): string {
-  return `[${embedding.join(",")}]`;
+  return `[${embedding.map(Number).join(",")}]`;
+}
+
+/** Coerce a caller-supplied LIMIT to a positive integer (default 10). */
+export function safeLimit(limit: unknown): number {
+  return Math.max(1, Math.floor(Number(limit)) || 10);
+}
+
+/** SQL string literal (or NULL) with quotes escaped. */
+function lit(value: string | null | undefined): string {
+  if (value === null || value === undefined || value === "") return "NULL";
+  return `'${String(value).replace(/'/g, "''")}'`;
+}
+
+/** SQL integer literal (or NULL). */
+function intLit(value: number | null | undefined): string {
+  const n = Math.floor(Number(value));
+  return value === null || value === undefined || !Number.isFinite(n) || n === 0
+    ? "NULL"
+    : String(n);
 }
 
 /**
@@ -185,7 +204,7 @@ export async function searchWithPgVector(
         FROM "DocumentChunk"
         ${whereClause}
         ORDER BY embedding <=> '${vectorStr}'::vector
-        LIMIT ${limit}
+        LIMIT ${safeLimit(limit)}
       `);
     });
 
@@ -280,7 +299,7 @@ export async function searchKeyword(
         AND to_tsvector('english', content) @@ q.tq::tsquery
         ${extra}
       ORDER BY rank DESC
-      LIMIT ${Math.max(1, Math.floor(limit)) * 3}
+      LIMIT ${safeLimit(limit) * 3}
     )
     SELECT hits.content, hits."fileName", hits."filePath", hits."fileType",
       hits.source, hits."chunkIndex", hits."totalChunks", hits."pageNumber",
@@ -327,145 +346,6 @@ export async function searchKeyword(
 }
 
 /**
- * Hybrid search: combine metadata filters with vector similarity
- * This is the key advantage of pgvector - one query for both!
- */
-export async function hybridSearch(
-  queryEmbedding: number[],
-  filters: {
-    source?: string | string[];
-    minRating?: number;
-    maxRating?: number;
-    dateStart?: string;
-    dateEnd?: string;
-    userId?: string;
-    author?: string;
-  },
-  limit: number = 20,
-): Promise<SearchResult[]> {
-  const vectorStr = embeddingToSql(queryEmbedding);
-
-  // Build WHERE clause dynamically
-  const conditions: string[] = [];
-
-  if (filters.source) {
-    if (Array.isArray(filters.source)) {
-      const sources = filters.source.map((s) => `'${s}'`).join(",");
-      conditions.push(`source IN (${sources})`);
-    } else {
-      conditions.push(`source = '${filters.source}'`);
-    }
-  }
-
-  if (filters.minRating !== undefined) {
-    conditions.push(`"userRating" >= ${filters.minRating}`);
-  }
-
-  if (filters.maxRating !== undefined) {
-    conditions.push(`"userRating" <= ${filters.maxRating}`);
-  }
-
-  if (filters.dateStart) {
-    conditions.push(`"dateRead" >= '${filters.dateStart}'`);
-  }
-
-  if (filters.dateEnd) {
-    conditions.push(`"dateRead" <= '${filters.dateEnd}'`);
-  }
-
-  if (filters.userId) {
-    conditions.push(`"userId" = '${filters.userId}'`);
-  }
-
-  if (filters.author) {
-    conditions.push(`"bookAuthor" ILIKE '%${filters.author}%'`);
-  }
-
-  const whereClause =
-    conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-
-  try {
-    const results = await prisma.$transaction(async (tx) => {
-      await applyHnswTuning(tx);
-      return tx.$queryRawUnsafe<
-        Array<{
-          id: string;
-          content: string;
-          fileName: string;
-          filePath: string;
-          fileType: string | null;
-          source: string;
-          distance: number;
-          userId?: string;
-          userName?: string;
-          bookTitle?: string;
-          bookAuthor?: string;
-          userRating?: number;
-          dateRead?: string;
-          shelves?: string;
-          paperlessId?: number;
-          paperlessTitle?: string;
-          chunkIndex?: number;
-          totalChunks?: number;
-          pageNumber?: number | null;
-        }>
-      >(`
-        SELECT
-          id,
-          content,
-          "fileName",
-          "filePath",
-          "fileType",
-          source,
-          embedding <=> '${vectorStr}'::vector as distance,
-          "userId",
-          "userName",
-          "bookTitle",
-          "bookAuthor",
-          "userRating",
-          "dateRead",
-          "shelves",
-          "paperlessId",
-          "paperlessTitle",
-          "chunkIndex",
-          "totalChunks",
-          "pageNumber"
-        FROM "DocumentChunk"
-        ${whereClause}
-        ORDER BY embedding <=> '${vectorStr}'::vector
-        LIMIT ${limit}
-      `);
-    });
-
-    return results.map((r) => ({
-      content: r.content,
-      metadata: {
-        filePath: r.filePath,
-        fileName: r.fileName,
-        fileType: r.fileType,
-        source: r.source,
-        userId: r.userId,
-        userName: r.userName,
-        bookTitle: r.bookTitle,
-        bookAuthor: r.bookAuthor,
-        userRating: r.userRating,
-        dateRead: r.dateRead,
-        shelves: r.shelves,
-        paperlessId: r.paperlessId,
-        paperlessTitle: r.paperlessTitle,
-        chunkIndex: r.chunkIndex,
-        totalChunks: r.totalChunks,
-        pageNumber: r.pageNumber ?? null,
-      },
-      score: 1 - r.distance / 2,
-    }));
-  } catch (error) {
-    console.error("[pgvector] Error in hybrid search:", error);
-    throw error;
-  }
-}
-
-/**
  * List the distinct sources present in the knowledge base (e.g. "paperless",
  * "google-calendar", "goodreads", "uploaded"). Used to fan out a balanced
  * per-source search so a dominant source can't crowd out the others.
@@ -479,68 +359,6 @@ export async function listSources(): Promise<string[]> {
   } catch (error) {
     console.error("[pgvector] Error listing sources:", error);
     return [];
-  }
-}
-
-/**
- * Count chunks matching filters (for accurate counting in tools)
- */
-export async function countChunks(filters: {
-  source?: string | string[];
-  minRating?: number;
-  maxRating?: number;
-  dateStart?: string;
-  dateEnd?: string;
-  userId?: string;
-  author?: string;
-}): Promise<number> {
-  const conditions: string[] = [];
-
-  if (filters.source) {
-    if (Array.isArray(filters.source)) {
-      const sources = filters.source.map((s) => `'${s}'`).join(",");
-      conditions.push(`source IN (${sources})`);
-    } else {
-      conditions.push(`source = '${filters.source}'`);
-    }
-  }
-
-  if (filters.minRating !== undefined) {
-    conditions.push(`"userRating" >= ${filters.minRating}`);
-  }
-
-  if (filters.maxRating !== undefined) {
-    conditions.push(`"userRating" <= ${filters.maxRating}`);
-  }
-
-  if (filters.dateStart) {
-    conditions.push(`"dateRead" >= '${filters.dateStart}'`);
-  }
-
-  if (filters.dateEnd) {
-    conditions.push(`"dateRead" <= '${filters.dateEnd}'`);
-  }
-
-  if (filters.userId) {
-    conditions.push(`"userId" = '${filters.userId}'`);
-  }
-
-  if (filters.author) {
-    conditions.push(`"bookAuthor" ILIKE '%${filters.author}%'`);
-  }
-
-  const whereClause =
-    conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-
-  try {
-    const result = await prisma.$queryRawUnsafe<Array<{ count: bigint }>>(
-      `SELECT COUNT(*) as count FROM "DocumentChunk" ${whereClause}`,
-    );
-
-    return Number(result[0].count);
-  } catch (error) {
-    console.error("[pgvector] Error counting chunks:", error);
-    return 0;
   }
 }
 
@@ -597,22 +415,22 @@ export async function insertChunk(data: {
         "eventTitle", "eventStartTime", "eventEndTime", "eventLocation", "eventAttendees", "calendarName",
         "embeddingVersion", "lastEmbedded", "createdAt", "updatedAt"
       ) VALUES (
-        '${id}', '${data.content.replace(/'/g, "''")}', '${embeddingStr}'::vector,
-        '${data.source}', '${data.fileName.replace(/'/g, "''")}', '${data.filePath.replace(/'/g, "''")}', ${data.fileType ? `'${data.fileType.replace(/'/g, "''")}'` : "NULL"},
-        ${data.chunkIndex || 0}, ${data.totalChunks || 1},
-        ${data.fileId ? `'${data.fileId}'` : "NULL"}, ${data.bookId ? `'${data.bookId}'` : "NULL"}, ${data.eventId ? `'${data.eventId}'` : "NULL"},
-        ${data.userId ? `'${data.userId}'` : "NULL"}, ${data.userName ? `'${data.userName.replace(/'/g, "''")}'` : "NULL"},
-        ${data.bookTitle ? `'${data.bookTitle.replace(/'/g, "''")}'` : "NULL"}, ${data.bookAuthor ? `'${data.bookAuthor.replace(/'/g, "''")}'` : "NULL"},
-        ${data.userRating || "NULL"}, ${data.dateRead ? `'${data.dateRead}'` : "NULL"},
-        ${data.readDates ? `'${data.readDates}'` : "NULL"}, ${data.readCount || "NULL"},
-        ${data.shelves ? `'${data.shelves.replace(/'/g, "''")}'` : "NULL"},
-        ${data.paperlessId || "NULL"}, ${data.paperlessTitle ? `'${data.paperlessTitle.replace(/'/g, "''")}'` : "NULL"},
-        ${data.paperlessTags ? `'${data.paperlessTags.replace(/'/g, "''")}'` : "NULL"},
-        ${data.paperlessCorrespondent ? `'${data.paperlessCorrespondent.replace(/'/g, "''")}'` : "NULL"},
-        ${data.documentDate ? `'${data.documentDate}'` : "NULL"},
-        ${data.eventTitle ? `'${data.eventTitle.replace(/'/g, "''")}'` : "NULL"}, ${data.eventStartTime ? `'${data.eventStartTime}'` : "NULL"},
-        ${data.eventEndTime ? `'${data.eventEndTime}'` : "NULL"}, ${data.eventLocation ? `'${data.eventLocation.replace(/'/g, "''")}'` : "NULL"},
-        ${data.eventAttendees ? `'${data.eventAttendees.replace(/'/g, "''")}'` : "NULL"}, ${data.calendarName ? `'${data.calendarName.replace(/'/g, "''")}'` : "NULL"},
+        ${lit(id)}, ${lit(data.content) === "NULL" ? "''" : lit(data.content)}, '${embeddingStr}'::vector,
+        ${lit(data.source)}, ${lit(data.fileName)}, ${lit(data.filePath)}, ${lit(data.fileType)},
+        ${Math.floor(Number(data.chunkIndex)) || 0}, ${Math.floor(Number(data.totalChunks)) || 1},
+        ${lit(data.fileId)}, ${lit(data.bookId)}, ${lit(data.eventId)},
+        ${lit(data.userId)}, ${lit(data.userName)},
+        ${lit(data.bookTitle)}, ${lit(data.bookAuthor)},
+        ${intLit(data.userRating)}, ${lit(data.dateRead)},
+        ${lit(data.readDates)}, ${intLit(data.readCount)},
+        ${lit(data.shelves)},
+        ${intLit(data.paperlessId)}, ${lit(data.paperlessTitle)},
+        ${lit(data.paperlessTags)},
+        ${lit(data.paperlessCorrespondent)},
+        ${lit(data.documentDate)},
+        ${lit(data.eventTitle)}, ${lit(data.eventStartTime)},
+        ${lit(data.eventEndTime)}, ${lit(data.eventLocation)},
+        ${lit(data.eventAttendees)}, ${lit(data.calendarName)},
         1, NOW(), NOW(), NOW()
       )
       ON CONFLICT (id) DO UPDATE SET

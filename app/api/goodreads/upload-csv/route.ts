@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAuth } from "@/lib/session";
+import { adminOnlyResponse } from "@/lib/session";
 import { parseGoodreadsCSV, importBooksForUser } from "@/lib/goodreads";
 import prisma from "@/lib/prisma";
 
 export async function POST(req: NextRequest) {
   try {
-    await requireAuth(req);
+    // Admin only
+    const denied = await adminOnlyResponse(req);
+    if (denied) return denied;
     const formData = await req.formData();
     const file = formData.get("file") as File;
     const userId = formData.get("userId") as string;

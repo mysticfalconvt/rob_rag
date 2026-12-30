@@ -1,6 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import prisma from "@/lib/prisma";
-import { requireAuth } from "@/lib/session";
+import { adminOnlyResponse, requireAuth } from "@/lib/session";
 
 // GET single tag
 export async function GET(
@@ -87,7 +87,9 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    await requireAuth(req);
+    // Admin only
+    const denied = await adminOnlyResponse(req);
+    if (denied) return denied;
     const { id } = await params;
 
     // Delete tag (cascade will remove DocumentTag entries)

@@ -196,15 +196,22 @@ async function runMatrixReminder(task: ScheduledTask): Promise<TaskOutcome> {
   // Query reminder — run the unified agent in-process (no HTTP self-call, so no
   // session cookie is needed).
   const { runAgent } = await import("./agent/runAgent");
-  const { resolveScheduledIdentity } = await import("./agent/identity");
+  const { resolveScheduledTaskIdentity } = await import("./agent/identity");
 
-  const { userId, userProfile } = await resolveScheduledIdentity();
+  // Run as the task's creator, limited to their capabilities
+  const identity = await resolveScheduledTaskIdentity(task);
+  if (identity.basis === "legacy_admin") {
+    console.log(
+      `[TaskRunner] Task ${task.name} has no recorded creator; running as the admin`,
+    );
+  }
   const result = await runAgent({
     messages: [{ role: "user", content: task.query }],
     channel: "scheduled",
-    userId,
-    userProfile,
+    userId: identity.userId,
+    userProfile: identity.userProfile,
     matrixRoomId: task.matrixRoomId,
+    allowedCapabilities: identity.allowedCapabilities,
   });
 
   const text = result.text.trim();
@@ -217,6 +224,8 @@ async function runMatrixReminder(task: ScheduledTask): Promise<TaskOutcome> {
       roomId: task.matrixRoomId,
       query: task.query,
       type: "query_reminder",
+      runAs: identity.userId,
+      runAsBasis: identity.basis,
       sourceCount: result.sources.length,
     },
   };

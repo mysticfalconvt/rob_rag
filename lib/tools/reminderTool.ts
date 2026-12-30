@@ -371,6 +371,11 @@ Please try rephrasing, for example:
           query: finalQuery,
           matrixRoomId,
           nextRun,
+          // Recorded so the reminder later runs as its creator, with their
+          // capability policy (see resolveScheduledTaskIdentity)
+          createdByUserId: (config as any)?.configurable?.userId ?? null,
+          createdByMatrixUserId:
+            (config as any)?.configurable?.matrixSender ?? null,
         },
       });
 
