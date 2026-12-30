@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters";
 import prisma from "../prisma";
+import { DOCUMENT_SOURCE } from "./constants";
 import { embedTexts } from "./llm";
 
 /**
@@ -13,7 +14,7 @@ import { embedTexts } from "./llm";
  * gives the chat model context for every retrieved chunk.
  */
 
-export const DOCUMENT_SOURCE = "document";
+export { DOCUMENT_SOURCE };
 
 const splitter = new RecursiveCharacterTextSplitter({
   chunkSize: 1200,

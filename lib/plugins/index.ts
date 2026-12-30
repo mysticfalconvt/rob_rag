@@ -6,6 +6,7 @@
 import { dataSourceRegistry } from "../dataSourceRegistry";
 import { calendarPlugin } from "./calendarPlugin";
 import { dockerPlugin } from "./dockerPlugin";
+import { documentsPlugin } from "./documentsPlugin";
 import { emailPlugin } from "./emailPlugin";
 import { filesPlugin } from "./filesPlugin";
 import { githubPlugin } from "./githubPlugin";
@@ -19,6 +20,7 @@ import { weatherPlugin } from "./weatherPlugin";
  * Call this on app startup to register all available data sources
  */
 const ALL_PLUGINS = [
+  documentsPlugin,
   goodreadsPlugin,
   paperlessPlugin,
   filesPlugin,
@@ -66,6 +68,7 @@ export { dataSourceRegistry };
 
 // Export individual plugins for direct import
 export {
+  documentsPlugin,
   goodreadsPlugin,
   paperlessPlugin,
   filesPlugin,
