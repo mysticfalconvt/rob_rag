@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import prisma from "../prisma";
+import { visibleDocumentWhere } from "./visibility";
 import { setReminderStatus, todayIn, validDate } from "./reminders";
 
 /**
@@ -343,9 +344,12 @@ function amountOf(value: unknown): number | null {
 }
 
 /** Ready, non-duplicate bill documents with a sender, date and amount */
-export async function loadBillRows(): Promise<BillRow[]> {
+export async function loadBillRows(
+  viewerId?: string | null,
+): Promise<BillRow[]> {
   const docs = await prisma.document.findMany({
     where: {
+      AND: [visibleDocumentWhere(viewerId)],
       status: "ready",
       correspondentId: { not: null },
       OR: [
@@ -400,8 +404,10 @@ export async function loadBillRows(): Promise<BillRow[]> {
 export async function getBillStats(
   options: { windowMonths?: number; recentDays?: number } = {},
   today: string = todayIn(),
+  /** Whose private bills to include; omitted = the request's viewer */
+  viewerId?: string | null,
 ): Promise<BillStats> {
-  return computeBillStats(await loadBillRows(), today, options);
+  return computeBillStats(await loadBillRows(viewerId), today, options);
 }
 
 /** One line per anomaly, for Matrix (weekly digest) and chat */

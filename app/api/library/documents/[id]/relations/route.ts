@@ -6,6 +6,7 @@ import {
   getRenewalSuggestions,
   isRelationKind,
 } from "@/lib/documents/relations";
+import { visibleDocumentWhere } from "@/lib/documents/visibility";
 import prisma from "@/lib/prisma";
 
 type Params = { params: Promise<{ id: string }> };
@@ -19,14 +20,17 @@ export async function GET(req: NextRequest, { params }: Params) {
   const auth = await authOrResponse(req);
   if (auth instanceof NextResponse) return auth;
   const { id } = await params;
-  const exists = await prisma.document.count({ where: { id } });
+  const viewer = auth.user.id;
+  const exists = await prisma.document.count({
+    where: { AND: [{ id }, visibleDocumentWhere(viewer)] },
+  });
   if (!exists) return jsonError("Document not found", 404);
 
   const [{ relations, supersededBy }, suggestions] = await Promise.all([
-    getRelations(id),
+    getRelations(id, viewer),
     req.nextUrl.searchParams.get("suggest") === "0"
       ? Promise.resolve([])
-      : getRenewalSuggestions(id),
+      : getRenewalSuggestions(id, viewer),
   ]);
   return NextResponse.json({ relations, supersededBy, suggestions });
 }
@@ -56,7 +60,9 @@ export async function POST(req: NextRequest, { params }: Params) {
   }
   if (otherId === id) return jsonError("A document can't link to itself");
   const found = await prisma.document.count({
-    where: { id: { in: [id, otherId] } },
+    where: {
+      AND: [{ id: { in: [id, otherId] } }, visibleDocumentWhere(auth.user.id)],
+    },
   });
   if (found !== 2) return jsonError("Document not found", 404);
 
@@ -77,6 +83,10 @@ export async function DELETE(req: NextRequest, { params }: Params) {
   const { id } = await params;
   const relationId = req.nextUrl.searchParams.get("relationId");
   if (!relationId) return jsonError("relationId is required");
+  const visible = await prisma.document.count({
+    where: { AND: [{ id }, visibleDocumentWhere(auth.user.id)] },
+  });
+  if (!visible) return jsonError("Document not found", 404);
   const { count } = await prisma.documentRelation.deleteMany({
     where: { id: relationId, OR: [{ fromId: id }, { toId: id }] },
   });

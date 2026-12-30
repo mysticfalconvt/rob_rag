@@ -1,4 +1,6 @@
+import type { Prisma } from "@prisma/client";
 import prisma from "../prisma";
+import { visibleDocumentWhere } from "./visibility";
 
 /**
  * Links between documents (DocumentRelation) and renewal-chain suggestions.
@@ -36,10 +38,23 @@ export function relationLabel(kind: string, direction: "out" | "in"): string {
   }
 }
 
-/** Prisma filter: documents that no renews/supersedes link points to */
-export const notSupersededWhere = {
-  relationsTo: { none: { kind: { in: SUPERSEDING_KINDS } } },
-};
+/**
+ * Prisma filter: documents that no renews/supersedes link points to. Only
+ * newer versions the viewer can see count (someone's private renewal must not
+ * hide the household copy from everyone else).
+ */
+export function notSupersededWhere(
+  viewerId?: string | null,
+): Prisma.DocumentWhereInput {
+  return {
+    relationsTo: {
+      none: {
+        kind: { in: SUPERSEDING_KINDS },
+        from: visibleDocumentWhere(viewerId),
+      },
+    },
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Renewal suggestions (pure)
@@ -230,18 +245,23 @@ export interface RelationView {
   };
 }
 
-export async function getRelations(documentId: string): Promise<{
+export async function getRelations(
+  documentId: string,
+  viewerId?: string | null,
+): Promise<{
   relations: RelationView[];
   supersededBy: RelationView | null;
 }> {
+  // Links to documents the viewer can't see are left out entirely
+  const visible = visibleDocumentWhere(viewerId);
   const [out, inc] = await Promise.all([
     prisma.documentRelation.findMany({
-      where: { fromId: documentId },
+      where: { fromId: documentId, to: visible },
       include: { to: { select: docRef } },
       orderBy: { createdAt: "asc" },
     }),
     prisma.documentRelation.findMany({
-      where: { toId: documentId },
+      where: { toId: documentId, from: visible },
       include: { from: { select: docRef } },
       orderBy: { createdAt: "asc" },
     }),
@@ -290,6 +310,7 @@ export async function getRelations(documentId: string): Promise<{
 /** Renewal suggestions for a document, minus anything already linked */
 export async function getRenewalSuggestions(
   documentId: string,
+  viewerId?: string | null,
 ): Promise<RenewalSuggestion[]> {
   const doc = await prisma.document.findUnique({
     where: { id: documentId },
@@ -309,6 +330,7 @@ export async function getRenewalSuggestions(
   const [candidates, linked] = await Promise.all([
     prisma.document.findMany({
       where: {
+        AND: [visibleDocumentWhere(viewerId)],
         id: { not: documentId },
         status: "ready",
         correspondentId: doc.correspondentId,

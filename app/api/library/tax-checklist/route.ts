@@ -16,5 +16,5 @@ export async function GET(req: NextRequest) {
     Number.isInteger(raw) && raw >= 1990 && raw <= 2200
       ? raw
       : defaultTaxYear();
-  return NextResponse.json(await getTaxChecklist(year));
+  return NextResponse.json(await getTaxChecklist(year, auth.user.id));
 }

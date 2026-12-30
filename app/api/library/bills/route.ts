@@ -15,6 +15,6 @@ export async function GET(req: NextRequest) {
   const stats = await getBillStats({
     windowMonths:
       Number.isInteger(months) && months >= 3 && months <= 60 ? months : 24,
-  });
+  }, undefined, auth.user.id);
   return NextResponse.json(stats);
 }

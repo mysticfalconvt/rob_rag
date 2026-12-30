@@ -6,6 +6,7 @@ import { setBillPaid } from "@/lib/documents/bills";
 import { INDEX_JOB } from "@/lib/documents/constants";
 import { todayIn } from "@/lib/documents/reminders";
 import { enqueueJob } from "@/lib/jobs/queue";
+import { visibleDocumentWhere } from "@/lib/documents/visibility";
 import prisma from "@/lib/prisma";
 
 type Params = { params: Promise<{ id: string }> };
@@ -36,8 +37,8 @@ export async function POST(req: NextRequest, { params }: Params) {
   if (!parsed.success) return jsonError(parsed.error.message);
   const body = parsed.data;
 
-  const doc = await prisma.document.findUnique({
-    where: { id },
+  const doc = await prisma.document.findFirst({
+    where: { AND: [{ id }, visibleDocumentWhere(auth.user.id)] },
     select: { status: true, customFields: true, fieldStatus: true },
   });
   if (!doc) return jsonError("Document not found", 404);

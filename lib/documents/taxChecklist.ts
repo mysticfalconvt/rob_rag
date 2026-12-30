@@ -1,6 +1,8 @@
 import { Prisma } from "@prisma/client";
 import prisma from "../prisma";
+import { currentViewerId } from "../viewer";
 import { defaultTaxYear } from "./collections";
+import { VISIBILITY_HOUSEHOLD } from "./visibility";
 
 /**
  * Tax-season checklist: which tax forms arrived for a tax year, and which
@@ -228,7 +230,11 @@ export function computeTaxChecklist(
  * Candidate documents for tax years Y-1 and Y: dated Jan 1 of Y-1 through
  * Apr 30 of Y+1, or undated with either year in the title.
  */
-export async function loadTaxRows(year: number): Promise<TaxDocRow[]> {
+export async function loadTaxRows(
+  year: number,
+  viewerId?: string | null,
+): Promise<TaxDocRow[]> {
+  const viewer = viewerId === undefined ? currentViewerId() : viewerId;
   const from = `${year - 1}-01-01`;
   const to = `${year + 1}-04-30`;
   const rows = await prisma.$queryRaw<
@@ -253,6 +259,7 @@ export async function loadTaxRows(year: number): Promise<TaxDocRow[]> {
     LEFT JOIN "DocumentType" t ON t.id = d."documentTypeId"
     LEFT JOIN "Correspondent" c ON c.id = d."correspondentId"
     WHERE d.status = 'ready'
+      AND (d.visibility = ${VISIBILITY_HOUSEHOLD} OR d."ownerUserId" = ${viewer})
       AND (d."duplicateStatus" IS NULL OR d."duplicateStatus" <> 'suspected')
       AND (
         (d."documentDate" >= ${from}::date AND d."documentDate" <= ${to}::date)
@@ -271,8 +278,9 @@ export async function loadTaxRows(year: number): Promise<TaxDocRow[]> {
 
 export async function getTaxChecklist(
   year: number = defaultTaxYear(),
+  viewerId?: string | null,
 ): Promise<TaxChecklist> {
-  return computeTaxChecklist(await loadTaxRows(year), year);
+  return computeTaxChecklist(await loadTaxRows(year, viewerId), year);
 }
 
 function describeItem(item: ChecklistItem): string {

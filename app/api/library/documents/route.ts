@@ -94,7 +94,7 @@ export async function GET(req: NextRequest) {
     if (!collection) return jsonError("Collection not found", 404);
     and.push(collection.where);
   }
-  if (p.get("hideSuperseded") === "1") and.push(notSupersededWhere);
+  if (p.get("hideSuperseded") === "1") and.push(notSupersededWhere(auth.user.id));
   if (and.length) where.AND = and;
 
   const order = p.get("order") === "asc" ? "asc" : "desc";
