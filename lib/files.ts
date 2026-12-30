@@ -87,8 +87,10 @@ export async function readFileContent(
 }
 
 export async function processFile(filePath: string): Promise<ProcessedChunk[]> {
-  const { content, metadata: extractedMetadata } =
+  const { content: raw, metadata: extractedMetadata } =
     await readFileContent(filePath);
+  // Some PDFs extract with NUL characters, which Postgres text columns reject
+  const content = raw.replaceAll("\u0000", "");
   const fileHash = await getFileHash(filePath);
 
   const splitter = new RecursiveCharacterTextSplitter({

@@ -11,6 +11,7 @@ export function useAuth() {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [needsRecheck, setNeedsRecheck] = useState(false);
 
   const checkSession = async () => {
     try {
@@ -20,6 +21,7 @@ export function useAuth() {
         if (data.authenticated && data.user) {
           setUser(data.user);
           setIsAuthenticated(true);
+          setNeedsRecheck(data.recheck === true);
         } else {
           setUser(null);
           setIsAuthenticated(false);
@@ -61,6 +63,7 @@ export function useAuth() {
     isLoading,
     isAuthenticated,
     isAdmin,
+    needsRecheck,
     logout,
     refreshSession: checkSession,
   };

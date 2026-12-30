@@ -14,6 +14,29 @@ export interface SessionData {
   };
   isLoggedIn: boolean;
   csrfToken?: string;
+  /** When Authentik last confirmed who is signed in (ms since epoch) */
+  verifiedAt?: number;
+}
+
+/**
+ * How often to silently ask Authentik who is signed in. The app session lasts
+ * 7 days, but the person signed in to Authentik can change (impersonation,
+ * signing out, switching accounts) without Authentik telling the app.
+ */
+export const SESSION_RECHECK_MS = 60 * 60 * 1000;
+
+export function sessionNeedsRecheck(session: SessionData): boolean {
+  return (
+    !session.verifiedAt || Date.now() - session.verifiedAt > SESSION_RECHECK_MS
+  );
+}
+
+/** Record that Authentik just confirmed the current user. */
+export async function markSessionVerified(): Promise<void> {
+  const session = await getSession();
+  if (!session.isLoggedIn) return;
+  session.verifiedAt = Date.now();
+  await session.save();
 }
 
 const sessionOptions = {
@@ -115,6 +138,7 @@ export async function createSession(
     isActive: user.isActive,
   };
   session.isLoggedIn = true;
+  session.verifiedAt = Date.now();
 
   await session.save();
 

@@ -38,7 +38,28 @@ interface OidcFlowState {
   nonce?: string;
   codeVerifier?: string;
   returnTo?: string;
+  /** prompt=none re-check of an existing session */
+  silent?: boolean;
 }
+
+/**
+ * A silent (prompt=none) re-check that didn't produce an identity. `code` is
+ * the OIDC error, e.g. login_required when nobody is signed in to Authentik.
+ */
+export class SilentLoginError extends Error {
+  constructor(
+    public code: string,
+    public returnTo: string,
+  ) {
+    super(`Silent sign-in failed: ${code}`);
+  }
+}
+
+/**
+ * OIDC errors meaning nobody is signed in to Authentik. Others (such as
+ * consent_required) still have a signed-in user, so they keep the session.
+ */
+export const SIGNED_OUT_ERRORS = new Set(["login_required"]);
 
 const FLOW_COOKIE = "rob_rag_oidc";
 
@@ -117,6 +138,7 @@ async function flowSession() {
 export async function beginLogin(
   req: NextRequest,
   returnTo: string,
+  options: { silent?: boolean } = {},
 ): Promise<string> {
   const doc = await discover();
   const state = base64url(randomBytes(32));
@@ -131,6 +153,7 @@ export async function beginLogin(
   flow.nonce = nonce;
   flow.codeVerifier = codeVerifier;
   flow.returnTo = safeReturnTo(returnTo);
+  flow.silent = options.silent === true;
   await flow.save();
 
   const url = new URL(doc.authorization_endpoint);
@@ -142,6 +165,8 @@ export async function beginLogin(
   url.searchParams.set("nonce", nonce);
   url.searchParams.set("code_challenge", codeChallenge);
   url.searchParams.set("code_challenge_method", "S256");
+  // Answer immediately with whoever is signed in, never show a login page
+  if (options.silent) url.searchParams.set("prompt", "none");
   return url.toString();
 }
 
@@ -180,10 +205,42 @@ function decodeJwtPayload(jwt: string): Record<string, unknown> {
  */
 export async function completeLogin(
   req: NextRequest,
-): Promise<{ identity: OidcIdentity; returnTo: string }> {
+): Promise<{ identity: OidcIdentity; returnTo: string; silent: boolean }> {
   const flow = await flowSession();
-  const { state, nonce, codeVerifier, returnTo } = flow;
+  const { state, nonce, codeVerifier, returnTo, silent } = flow;
   flow.destroy();
+  if (!silent) {
+    const result = await exchangeCode(req, { state, nonce, codeVerifier });
+    return {
+      identity: result,
+      returnTo: safeReturnTo(returnTo),
+      silent: false,
+    };
+  }
+  const params = req.nextUrl.searchParams;
+  const error = params.get("error");
+  if (error) {
+    // Only trust the error if it answers the request we just made
+    const ours = !!state && params.get("state") === state;
+    throw new SilentLoginError(
+      ours ? error : "state_mismatch",
+      safeReturnTo(returnTo),
+    );
+  }
+  try {
+    const result = await exchangeCode(req, { state, nonce, codeVerifier });
+    return { identity: result, returnTo: safeReturnTo(returnTo), silent: true };
+  } catch (err) {
+    console.error("[Auth] Silent re-check failed:", err);
+    throw new SilentLoginError("exchange_failed", safeReturnTo(returnTo));
+  }
+}
+
+async function exchangeCode(
+  req: NextRequest,
+  flow: Pick<OidcFlowState, "state" | "nonce" | "codeVerifier">,
+): Promise<OidcIdentity> {
+  const { state, nonce, codeVerifier } = flow;
 
   const params = req.nextUrl.searchParams;
   const error = params.get("error");
@@ -269,10 +326,7 @@ export async function completeLogin(
     ? merged.groups.filter((g): g is string => typeof g === "string")
     : [];
 
-  return {
-    identity: { sub: merged.sub, email, name, groups },
-    returnTo: safeReturnTo(returnTo),
-  };
+  return { sub: merged.sub, email, name, groups };
 }
 
 /** URL that ends the Authentik session, returning to the login page. */
