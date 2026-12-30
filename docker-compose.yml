@@ -25,6 +25,9 @@ services:
       - AUTHENTIK_CLIENT_ID=${AUTHENTIK_CLIENT_ID}
       - AUTHENTIK_CLIENT_SECRET=${AUTHENTIK_CLIENT_SECRET}
       - AUTHENTIK_ADMIN_GROUP=${AUTHENTIK_ADMIN_GROUP:-}
+      # Unprivileged user for the app (see docker-entrypoint.sh)
+      - PUID=${PUID:-}
+      - PGID=${PGID:-}
     volumes:
       - /mnt/user/appdata/rob_rag/app/documents:/app/documents
       - /mnt/user/MiscStorage/sync/Sync/Obsidian/Robs Info:/app/documents/Sync Files/obsidian
