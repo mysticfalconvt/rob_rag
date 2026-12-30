@@ -10,6 +10,7 @@ import {
   type ActiveFilters,
   SmartFilterButton,
 } from "@/components/documents/SmartFilter";
+import DuplicatesView from "@/components/documents/DuplicatesView";
 import TextPreview from "@/components/documents/TextPreview";
 import {
   fetchJson,
@@ -25,7 +26,7 @@ import type { CollectionFilter } from "@/lib/documents/collections";
 import type { NlFilterResult } from "@/lib/documents/nlFilter";
 import styles from "./documents.module.css";
 
-type View = "all" | "review";
+type View = "all" | "review" | "duplicates";
 
 interface ListResponse {
   total: number;
@@ -235,6 +236,7 @@ export default function DocumentsPage() {
   const [page, setPage] = useState(1);
   const [data, setData] = useState<ListResponse | null>(null);
   const [reviewCount, setReviewCount] = useState(0);
+  const [duplicateCount, setDuplicateCount] = useState(0);
   const [vocab, setVocab] = useState<Vocabulary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -258,6 +260,7 @@ export default function DocumentsPage() {
       });
     }
     if (p.get("review") === "1") setView("review");
+    if (p.get("duplicates") === "1") setView("duplicates");
     if (p.get("mine") === "1") setMine(true);
     if (p.get("hideSuperseded") === "1") setHideSuperseded(true);
     fetchJson<{ person: { name: string } | null }>("/api/me")
@@ -346,14 +349,18 @@ export default function DocumentsPage() {
 
   const load = useCallback(async () => {
     try {
-      const [list, review] = await Promise.all([
+      const [list, review, duplicates] = await Promise.all([
         fetchJson<ListResponse>(`/api/library/documents?${query}`),
         fetchJson<ListResponse>(
           `/api/library/documents?review=1&status=ready&limit=1${mine ? "&mine=1" : ""}`,
         ),
+        fetchJson<{ count: number }>("/api/library/duplicates?count=1").catch(
+          () => ({ count: 0 }),
+        ),
       ]);
       setData(list);
       setReviewCount(review.total);
+      setDuplicateCount(duplicates.count);
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to load documents");
@@ -493,6 +500,18 @@ export default function DocumentsPage() {
             <span className={styles.badge}>{reviewCount}</span>
           )}
         </button>
+        {(duplicateCount > 0 || view === "duplicates") && (
+          <button
+            type="button"
+            className={`${styles.tab} ${view === "duplicates" ? styles.tabActive : ""}`}
+            onClick={() => setView("duplicates")}
+          >
+            Possible duplicates
+            {duplicateCount > 0 && (
+              <span className={styles.badge}>{duplicateCount}</span>
+            )}
+          </button>
+        )}
       </div>
 
       <CollectionsBar
@@ -661,7 +680,9 @@ export default function DocumentsPage() {
         <div className={`${styles.banner} ${styles.bannerError}`}>{error}</div>
       )}
 
-      {loading && !data ? (
+      {view === "duplicates" ? (
+        <DuplicatesView onChanged={load} />
+      ) : loading && !data ? (
         <div className={styles.empty}>
           <i className="fas fa-spinner fa-spin" /> Loading…
         </div>
@@ -691,7 +712,7 @@ export default function DocumentsPage() {
         </div>
       )}
 
-      {data && totalPages > 1 && (
+      {view !== "duplicates" && data && totalPages > 1 && (
         <div className={styles.pager}>
           <button
             type="button"
