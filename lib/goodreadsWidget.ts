@@ -193,8 +193,19 @@ export async function importWidgetBooks(
       reviewText: true,
       imageUrl: true,
       shelves: true,
+      dateRead: true,
+      readDates: true,
+      readCount: true,
     },
   });
+  // The sync runs daily, so the first day a book shows up on "read" is when
+  // it was finished (give or take a day). Skip this on a first-ever sync,
+  // where everything on the shelf would look newly finished.
+  const inferDates = existingBooks.length > 0;
+  const today = new Date();
+  const finishedOn = new Date(
+    Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()),
+  );
   const byId = new Map(existingBooks.map((b) => [b.goodreadsBookId, b]));
   const byTitle = new Map(
     existingBooks.map((b) => [
@@ -230,6 +241,20 @@ export async function importWidgetBooks(
           book.shelf,
           ...shelves.filter((s) => !exclusive.includes(s)),
         ]);
+        // Just finished (from currently-reading or to-read, or a re-read)
+        if (book.shelf === "read" && inferDates) {
+          const dates = existing.readDates
+            ? safeJsonArray(existing.readDates)
+            : existing.dateRead
+              ? [existing.dateRead.toISOString()]
+              : [];
+          data.dateRead = finishedOn;
+          data.dateReadInferred = true;
+          data.readDates = JSON.stringify([...dates, finishedOn.toISOString()]);
+          data.readCount = dates.length
+            ? existing.readCount + 1
+            : Math.max(1, existing.readCount);
+        }
       }
       if (Object.keys(data).length) {
         await prisma.goodreadsBook.update({ where: { id: existing.id }, data });
@@ -249,7 +274,13 @@ export async function importWidgetBooks(
         imageUrl: book.imageUrl,
         shelves: JSON.stringify([book.shelf]),
         dateAdded: new Date(),
-        readDates: "[]",
+        ...(book.shelf === "read" && inferDates
+          ? {
+              dateRead: finishedOn,
+              dateReadInferred: true,
+              readDates: JSON.stringify([finishedOn.toISOString()]),
+            }
+          : { readDates: "[]" }),
         readCount: book.shelf === "read" ? 1 : 0,
       },
     });
@@ -279,6 +310,47 @@ export interface GoodreadsSyncResult {
  * Sync one Goodreads user from their configured source. Throws with a clear
  * message on failure (the old RSS sync silently skipped errors).
  */
+/** Books created by the widget sync (Goodreads dropped RSS in late Oct 2026). */
+const WIDGET_ERA_START = new Date("2026-10-01T00:00:00Z");
+
+/**
+ * Books the widget sync added to "read" before finish dates were estimated:
+ * use the day they were first seen. Older dateless books (from CSV exports)
+ * are left alone.
+ */
+export async function backfillInferredReadDates(
+  userId: string,
+): Promise<number> {
+  const rows = await prisma.goodreadsBook.findMany({
+    where: {
+      userId,
+      dateRead: null,
+      shelves: { contains: '"read"' },
+      createdAt: { gte: WIDGET_ERA_START },
+    },
+    select: { id: true, readDates: true, dateAdded: true, createdAt: true },
+  });
+  let count = 0;
+  for (const row of rows) {
+    if (row.readDates && safeJsonArray(row.readDates).length) continue;
+    const seen = row.dateAdded ?? row.createdAt;
+    const day = new Date(
+      Date.UTC(seen.getUTCFullYear(), seen.getUTCMonth(), seen.getUTCDate()),
+    );
+    await prisma.goodreadsBook.update({
+      where: { id: row.id },
+      data: {
+        dateRead: day,
+        dateReadInferred: true,
+        readDates: JSON.stringify([day.toISOString()]),
+        readCount: 1,
+      },
+    });
+    count++;
+  }
+  return count;
+}
+
 export async function syncGoodreadsUser(
   userId: string,
 ): Promise<GoodreadsSyncResult> {
@@ -292,7 +364,13 @@ export async function syncGoodreadsUser(
   }
   const repaired = await cleanLegacyGoodreadsReviews(userId);
   if (repaired) {
-    console.log(`[Goodreads] Cleaned ${repaired} reviews saved by the old RSS parser`);
+    console.log(
+      `[Goodreads] Cleaned ${repaired} reviews saved by the old RSS parser`,
+    );
+  }
+  const backfilled = await backfillInferredReadDates(userId);
+  if (backfilled) {
+    console.log(`[Goodreads] Estimated finish dates for ${backfilled} books`);
   }
   const books = await fetchRecentGoodreadsBooks(profileId);
   const { created, updated } = await importWidgetBooks(userId, books);

@@ -273,6 +273,9 @@ model GoodreadsBook {
   userRating        Int?
   averageRating     Float?
   dateRead          DateTime?
+  /// dateRead is the day the daily sync first saw the book on "read" (the
+  /// widget has no dates); a CSV import replaces it with the real date
+  dateReadInferred  Boolean                @default(false)
   readDates         String?
   dateAdded         DateTime?
   shelves           String?

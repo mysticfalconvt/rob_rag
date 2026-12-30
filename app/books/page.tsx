@@ -14,6 +14,8 @@ interface Book {
   userRating: number | null;
   averageRating: number | null;
   dateRead: string | null;
+  /** dateRead is the day the daily sync saw it move to "read" */
+  dateReadInferred: boolean;
   dateAdded: string | null;
   readDates: string[];
   readCount: number;
@@ -103,10 +105,17 @@ function BookDialog({ book, onClose }: { book: Book; onClose: () => void }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
+  const latest = book.dateRead ? new Date(book.dateRead).getTime() : null;
   const reads = book.readDates.length
-    ? book.readDates.map((d) => formatDate(d)).join(", ")
+    ? book.readDates
+        .map((d) =>
+          book.dateReadInferred && new Date(d).getTime() === latest
+            ? `~${formatDate(d)}`
+            : formatDate(d),
+        )
+        .join(", ")
     : book.dateRead
-      ? formatDate(book.dateRead)
+      ? `${book.dateReadInferred ? "~" : ""}${formatDate(book.dateRead)}`
       : null;
 
   return (
@@ -143,6 +152,11 @@ function BookDialog({ book, onClose }: { book: Book; onClose: () => void }) {
                 <dd>
                   {reads}
                   {book.readCount > 1 ? ` (${book.readCount} times)` : ""}
+                  {book.dateReadInferred && (
+                    <div className={docStyles.muted}>
+                      ~ the day the daily sync saw it move to Read
+                    </div>
+                  )}
                 </dd>
               </>
             )}
@@ -422,7 +436,9 @@ export default function BooksPage() {
                 <div className={docStyles.muted}>
                   {[
                     user ? null : b.user.name.split(" ")[0],
-                    b.dateRead ? formatDate(b.dateRead) : null,
+                    b.dateRead
+                      ? `${b.dateReadInferred ? "~" : ""}${formatDate(b.dateRead)}`
+                      : null,
                     b.readCount > 1 ? `×${b.readCount}` : null,
                   ]
                     .filter(Boolean)

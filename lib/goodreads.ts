@@ -105,7 +105,7 @@ export async function parseGoodreadsRSS(
 
     // Parse shelves from RSS (comma-separated string)
     const shelvesString = item.user_shelves?.[0];
-    let shelvesJson = undefined;
+    let shelvesJson;
     if (shelvesString) {
       const shelvesArray = shelvesString
         .split(",")
@@ -210,12 +210,21 @@ export async function importBooksForUser(
         existingDates = [existing.dateRead.toISOString()];
       }
 
+      // A date the daily sync estimated gives way to the export's real one
+      const replacesEstimate = existing.dateReadInferred && !!book.dateRead;
+      if (replacesEstimate && existing.dateRead) {
+        const estimate = existing.dateRead.toISOString();
+        existingDates = existingDates.filter((d) => d !== estimate);
+      }
+
       // Check if this is a new read date
       const newDateStr = book.dateRead?.toISOString();
       const isNewRead = newDateStr && !existingDates.includes(newDateStr);
 
       let updatedDates = existingDates;
-      let updatedReadCount = existing.readCount;
+      let updatedReadCount = replacesEstimate
+        ? Math.max(1, existingDates.length)
+        : existing.readCount;
 
       if (isNewRead && newDateStr) {
         updatedDates = [...existingDates, newDateStr].sort(); // Sort chronologically
@@ -224,13 +233,16 @@ export async function importBooksForUser(
         updatedReadCount =
           existingDates.length === 0
             ? Math.max(book.readCount || 1, existing.readCount)
-            : existing.readCount + 1;
+            : replacesEstimate
+              ? existingDates.length + 1
+              : existing.readCount + 1;
       }
 
       const updateData = {
         ...book,
         readCount: updatedReadCount,
         dateRead: book.dateRead || existing.dateRead, // Keep most recent
+        ...(replacesEstimate ? { dateReadInferred: false } : {}),
         readDates: JSON.stringify(updatedDates),
       };
 
@@ -262,7 +274,10 @@ export async function importBooksForUser(
  * @param userId - User ID to index books for
  * @param onlyNew - If true, only index books that haven't been indexed or have been updated (incremental)
  */
-export async function indexGoodreadsBooks(userId: string, onlyNew: boolean = true): Promise<number> {
+export async function indexGoodreadsBooks(
+  userId: string,
+  onlyNew: boolean = true,
+): Promise<number> {
   const { generateEmbedding } = await import("./ai");
 
   // Get user with books
@@ -422,7 +437,14 @@ export function generateBookChunk(userName: string, book: any): string {
   }
 
   if (readDates.length > 0) {
-    if (readDates.length === 1) {
+    if (readDates.length === 1 && book.dateReadInferred) {
+      const date = new Date(readDates[0]).toLocaleDateString("en-US", {
+        month: "long",
+        day: "numeric",
+        year: "numeric",
+      });
+      parts.push(`finishing around ${date}`);
+    } else if (readDates.length === 1) {
       const date = new Date(readDates[0]);
       const monthYear = date.toLocaleDateString("en-US", {
         month: "long",
