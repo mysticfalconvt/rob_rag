@@ -3,9 +3,10 @@ import type { Document, Prisma } from "@prisma/client";
 import { enqueueJob } from "../jobs/queue";
 import prisma from "../prisma";
 import { putObject, storageKeys } from "../storage";
+import { PROCESS_JOB } from "./constants";
 import { detectFileType, titleFromFilename } from "./fileTypes";
 
-export const PROCESS_JOB = "document.process";
+export { PROCESS_JOB };
 
 export interface IngestInput {
   buffer: Buffer;
@@ -25,6 +26,12 @@ export interface IngestInput {
   >;
   /** Hints passed to metadata extraction (e.g. values from Paperless). */
   hints?: Record<string, string | null | undefined>;
+  /**
+   * Old IndexedFile path this document replaces (legacy uploads, Paperless).
+   * Its index rows are removed once the new document is processed, so the
+   * content never drops out of search and never shows up twice.
+   */
+  legacyFilePath?: string;
 }
 
 export interface IngestResult {
@@ -102,6 +109,7 @@ export async function ingestDocument(
       documentId: document.id,
       forceOcr: Boolean(input.forceOcr),
       hints: input.hints ?? null,
+      legacyFilePath: input.legacyFilePath ?? null,
     },
     { dedupeKey: `${PROCESS_JOB}:${document.id}` },
   );

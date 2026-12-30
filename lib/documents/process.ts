@@ -18,6 +18,8 @@ export interface ProcessPayload {
   /** Skip OCR; re-run metadata extraction and indexing on the stored text. */
   metadataOnly?: boolean;
   hints?: Record<string, string | null | undefined> | null;
+  /** Old IndexedFile path to remove after success (see IngestInput). */
+  legacyFilePath?: string | null;
 }
 
 /**
@@ -170,6 +172,10 @@ export async function processDocument(
 
     const chunks = await indexDocument(doc.id);
 
+    if (payload.legacyFilePath) {
+      await removeLegacyIndex(payload.legacyFilePath);
+    }
+
     await prisma.document.update({
       where: { id: doc.id },
       data: {
@@ -199,4 +205,12 @@ export async function processDocument(
       .catch(() => {});
     throw error;
   }
+}
+
+/** Remove an old IndexedFile entry and its chunks (replaced by a Document). */
+export async function removeLegacyIndex(filePath: string): Promise<void> {
+  await prisma.$transaction([
+    prisma.documentChunk.deleteMany({ where: { filePath } }),
+    prisma.indexedFile.deleteMany({ where: { filePath } }),
+  ]);
 }

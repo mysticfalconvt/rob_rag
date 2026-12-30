@@ -72,7 +72,7 @@ async function toJpeg(
   return { jpeg: data, width: info.width, height: info.height };
 }
 
-async function readCapturedAt(image: Buffer): Promise<Date | undefined> {
+export async function readCapturedAt(image: Buffer): Promise<Date | undefined> {
   try {
     const meta = await sharp(image).metadata();
     if (!meta.exif) return undefined;
