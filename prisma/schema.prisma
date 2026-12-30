@@ -502,6 +502,13 @@ model ScheduledTask {
   @@index([syncSource])
 }
 
+/// Default scheduled tasks that have been created once (by task type), so a
+/// default the user deleted isn't recreated on the next startup.
+model SeededDefaultTask {
+  type      String   @id
+  createdAt DateTime @default(now())
+}
+
 model TaskExecution {
   id          String        @id @default(uuid())
   taskId      String
@@ -569,6 +576,7 @@ model Document {
   pages         DocumentPage[]
   tags          DocumentTagAssignment[]
   people        DocumentPerson[]
+  reminders     DocumentReminder[]
   chunks        DocumentChunk[]
 
   @@unique([source, sourceRef])
@@ -641,6 +649,27 @@ model Person {
   updatedAt    DateTime         @updatedAt
   user         AuthUser?        @relation(fields: [userId], references: [id], onDelete: SetNull)
   documents    DocumentPerson[]
+}
+
+/// Due-date / expiration reminder state for one document date
+/// (customFields.dueDate or customFields.expirationDate). A changed date is a
+/// new row, so it gets reminded again.
+model DocumentReminder {
+  id                 String    @id @default(uuid())
+  documentId         String
+  kind               String // due | expires
+  date               String // YYYY-MM-DD, as in customFields
+  status             String    @default("active") // active | done | dismissed
+  notifiedUpcomingAt DateTime? // Announced as coming up (within the lead time)
+  notifiedDayAt      DateTime? // Announced on the day itself (or once, when overdue)
+  resolvedAt         DateTime?
+  resolvedById       String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  document           Document  @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, kind, date])
+  @@index([status])
 }
 
 model DocumentPerson {

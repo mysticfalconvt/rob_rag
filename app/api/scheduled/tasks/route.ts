@@ -3,6 +3,10 @@ import { requireAuth } from "@/lib/session";
 import prisma from "@/lib/prisma";
 import { CronExpressionParser } from "cron-parser";
 import { config as appConfig } from "@/lib/config";
+import { ensureDefaultScheduledTasks } from "@/lib/defaultTasks";
+
+/** Task types that only need a room (no query) */
+const ROOM_ONLY_TYPES = ["health_check", "document_reminders", "weekly_digest"];
 
 /**
  * GET /api/scheduled/tasks
@@ -21,6 +25,9 @@ export async function GET(req: NextRequest) {
     if (user?.role !== "admin") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
+
+    // Defaults show up here even before the background scheduler has run
+    await ensureDefaultScheduledTasks();
 
     const { searchParams } = new URL(req.url);
     const type = searchParams.get("type"); // "matrix_reminder" or "auto_sync"
@@ -93,16 +100,18 @@ export async function POST(req: NextRequest) {
     }
 
     // Validate type
-    if (type !== "matrix_reminder" && type !== "health_check") {
+    if (type !== "matrix_reminder" && !ROOM_ONLY_TYPES.includes(type)) {
       return NextResponse.json(
-        { error: "Invalid type. Must be 'matrix_reminder' or 'health_check'" },
+        {
+          error: `Invalid type. Must be one of: matrix_reminder, ${ROOM_ONLY_TYPES.join(", ")}`,
+        },
         { status: 400 },
       );
     }
 
-    if (type === "health_check" && !matrixRoomId) {
+    if (ROOM_ONLY_TYPES.includes(type) && !matrixRoomId) {
       return NextResponse.json(
-        { error: "Health checks require a 'matrixRoomId' to message" },
+        { error: "This task type requires a 'matrixRoomId' to message" },
         { status: 400 },
       );
     }

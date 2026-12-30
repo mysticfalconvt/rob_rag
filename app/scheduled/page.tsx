@@ -7,6 +7,8 @@ import styles from "../config/page.module.css";
 const TASK_TYPE_LABELS: Record<string, string> = {
   matrix_reminder: "📬 Matrix reminder",
   health_check: "🩺 Health check",
+  document_reminders: "📅 Document reminders",
+  weekly_digest: "🗞️ Weekly digest",
   auto_sync: "🔄 Auto sync (legacy)",
 };
 
@@ -653,7 +655,9 @@ function CreateTaskDialog({
         type,
         name,
         schedule,
-        enabled: task?.enabled ?? true,
+        // A default task created without a room starts disabled: picking a
+        // room switches it on
+        enabled: task ? task.enabled || (!task.matrixRoomId && Boolean(matrixRoomId)) : true,
         query,
         matrixRoomId,
       };
@@ -724,6 +728,16 @@ function CreateTaskDialog({
                 const next = e.target.value;
                 setType(next);
                 if (next === "health_check" && !name) setName("App health check");
+                if (next === "document_reminders") {
+                  if (!name) setName("Document due dates & expirations");
+                  setSchedule("0 8 * * *");
+                  setQuery(JSON.stringify({ dueDays: 7, expiryDays: 30 }));
+                }
+                if (next === "weekly_digest") {
+                  if (!name) setName("Weekly digest");
+                  setSchedule("0 18 * * 0");
+                  setQuery("");
+                }
               }}
               style={{
                 width: "100%",
@@ -737,6 +751,8 @@ function CreateTaskDialog({
             >
               <option value="matrix_reminder">Ask the assistant (posts its answer)</option>
               <option value="health_check">App health check (posts only when something is broken)</option>
+              <option value="document_reminders">Document due dates &amp; expirations (daily)</option>
+              <option value="weekly_digest">Weekly digest (new documents, due soon, books, health)</option>
               {!(type in TASK_TYPE_LABELS) || type === "auto_sync" ? (
                 <option value={type}>{taskTypeLabel(type)}</option>
               ) : null}
@@ -793,7 +809,17 @@ function CreateTaskDialog({
             <small style={{ color: "var(--text-secondary)" }}>Examples: 0 7 * * * (daily 7am), 0 */4 * * * (every 4 hours)</small>
           </div>
 
-          {type === "health_check" ? (
+          {type === "document_reminders" ? (
+            <ReminderLeadTimes query={query} onChange={setQuery} />
+          ) : type === "weekly_digest" ? (
+            <div style={{ marginBottom: "16px" }}>
+              <small style={{ color: "var(--text-secondary)" }}>
+                One short message: documents added this week, what&apos;s due or expiring in
+                the next 2 weeks, the review queue, books finished (Goodreads) and app
+                problems. Use &quot;Run Now&quot; to send a test digest.
+              </small>
+            </div>
+          ) : type === "health_check" ? (
             <div style={{ marginBottom: "16px" }}>
               <label style={{ color: "var(--text-color)" }}>
                 <input
@@ -913,6 +939,73 @@ function CreateTaskDialog({
           </div>
         </form>
       </div>
+    </div>
+  );
+}
+
+/** Lead times for the document reminders task, stored as JSON in `query` */
+function ReminderLeadTimes({
+  query,
+  onChange,
+}: {
+  query: string;
+  onChange: (query: string) => void;
+}) {
+  let current: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(query || "{}");
+    if (parsed && typeof parsed === "object") current = parsed;
+  } catch {
+    // Use the defaults
+  }
+  const value = (key: string, fallback: number) =>
+    typeof current[key] === "number" ? (current[key] as number) : fallback;
+  const set = (key: string, raw: string) => {
+    const n = Math.max(0, Math.min(366, Math.round(Number(raw) || 0)));
+    onChange(JSON.stringify({ dueDays: value("dueDays", 7), expiryDays: value("expiryDays", 30), ...current, [key]: n }));
+  };
+  const inputStyle = {
+    width: "5rem",
+    padding: "6px 8px",
+    background: "#2a2a2a",
+    color: "#e0e0e0",
+    border: "1px solid #444",
+    borderRadius: "6px",
+    fontSize: "14px",
+  };
+  return (
+    <div style={{ marginBottom: "16px", color: "var(--text-color)" }}>
+      <div style={{ display: "flex", gap: "12px", flexWrap: "wrap", marginBottom: "6px" }}>
+        <label>
+          Due dates{" "}
+          <input
+            type="number"
+            min={0}
+            max={366}
+            value={value("dueDays", 7)}
+            onChange={(e) => set("dueDays", e.target.value)}
+            style={inputStyle}
+          />{" "}
+          days ahead
+        </label>
+        <label>
+          Expirations{" "}
+          <input
+            type="number"
+            min={0}
+            max={366}
+            value={value("expiryDays", 30)}
+            onChange={(e) => set("expiryDays", e.target.value)}
+            style={inputStyle}
+          />{" "}
+          days ahead
+        </label>
+      </div>
+      <small style={{ color: "var(--text-secondary)" }}>
+        Posts only when something is new: each document date is announced once ahead of
+        time and once on the day (or once when recently overdue). Mark items done or
+        dismiss them on the Documents page to stop reminders.
+      </small>
     </div>
   );
 }
