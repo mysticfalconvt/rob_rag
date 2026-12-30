@@ -9,7 +9,7 @@ import { config } from "@/lib/config";
 import styles from "../app/layout.module.css";
 
 export default function AuthGuard({ children }: { children: React.ReactNode }) {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, needsRecheck } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const hasRedirected = useRef(false);
@@ -33,6 +33,22 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
       hasRedirected.current = false;
     }
   }, [isAuthenticated, isLoading, pathname, router]);
+
+  // Every hour or so (on a page load, never mid-page), silently ask Authentik
+  // who is signed in, so impersonating, switching accounts or signing out in
+  // Authentik carries over. Authentik answers without showing anything.
+  useEffect(() => {
+    if (!isAuthenticated || !needsRecheck) return;
+    if (pathname === "/login" || pathname?.startsWith("/share")) return;
+    const KEY = "robrag-auth-recheck";
+    const last = Number(sessionStorage.getItem(KEY) || 0);
+    if (Date.now() - last < 10 * 60 * 1000) return; // avoid redirect loops
+    sessionStorage.setItem(KEY, String(Date.now()));
+    const returnTo = `${window.location.pathname}${window.location.search}`;
+    window.location.replace(
+      `/api/auth/login?silent=1&returnTo=${encodeURIComponent(returnTo)}`,
+    );
+  }, [isAuthenticated, needsRecheck, pathname]);
 
   // Show loading state while checking authentication
   if (isLoading) {

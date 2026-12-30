@@ -188,7 +188,10 @@ async function extractPdf(
     const textResult = await parser.getText();
     const total = textResult.total;
     const layerText = new Map<number, string>();
-    for (const p of textResult.pages) layerText.set(p.num, p.text || "");
+    // NUL characters can't be stored in Postgres text columns
+    for (const p of textResult.pages) {
+      layerText.set(p.num, (p.text || "").replaceAll("\u0000", ""));
+    }
 
     const pages: ExtractedPage[] = [];
     for (let n = 1; n <= total; n++) {

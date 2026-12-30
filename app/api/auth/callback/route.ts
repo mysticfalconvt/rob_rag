@@ -1,7 +1,17 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { resolveOidcUser } from "@/lib/auth";
-import { completeLogin, getAppUrl } from "@/lib/oidc";
-import { createSession } from "@/lib/session";
+import {
+  completeLogin,
+  getAppUrl,
+  SIGNED_OUT_ERRORS,
+  SilentLoginError,
+} from "@/lib/oidc";
+import {
+  createSession,
+  destroySession,
+  getSession,
+  markSessionVerified,
+} from "@/lib/session";
 
 /**
  * GET /api/auth/callback
@@ -17,9 +27,23 @@ export async function GET(req: NextRequest) {
 
   let identity: Awaited<ReturnType<typeof completeLogin>>["identity"];
   let returnTo: string;
+  let silent: boolean;
   try {
-    ({ identity, returnTo } = await completeLogin(req));
+    ({ identity, returnTo, silent } = await completeLogin(req));
   } catch (error) {
+    if (error instanceof SilentLoginError) {
+      if (SIGNED_OUT_ERRORS.has(error.code)) {
+        // Nobody is signed in to Authentik any more: end this session too
+        console.log(
+          `[Auth] Authentik session gone (${error.code}), signing out`,
+        );
+        await destroySession();
+        return NextResponse.redirect(new URL("/login", appUrl));
+      }
+      // Authentik unreachable or similar: keep the session, try again later
+      await markSessionVerified();
+      return NextResponse.redirect(new URL(error.returnTo, appUrl));
+    }
     console.error("[Auth] Authentik callback failed:", error);
     return fail("Sign-in failed. Please try again.");
   }
@@ -31,6 +55,17 @@ export async function GET(req: NextRequest) {
         `[Auth] Login refused for ${identity.email} (inactive or not provisioned)`,
       );
       return fail("Your account does not have access to this app.");
+    }
+    if (silent) {
+      const current = await getSession();
+      if (current.isLoggedIn && current.user?.id === user.id) {
+        await markSessionVerified();
+        return NextResponse.redirect(new URL(returnTo, appUrl));
+      }
+      console.log(
+        `[Auth] Authentik user changed from ${current.user?.email ?? "nobody"} to ${user.email}, switching`,
+      );
+      await destroySession();
     }
     await createSession(user, req);
     return NextResponse.redirect(new URL(returnTo, appUrl));

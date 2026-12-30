@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSession } from "@/lib/session";
+import { getSession, sessionNeedsRecheck } from "@/lib/session";
 
 export async function GET(req: NextRequest) {
   try {
@@ -20,6 +20,8 @@ export async function GET(req: NextRequest) {
         name: session.user.name,
         role: session.user.role,
       },
+      // The client re-checks with Authentik (silently) when this is true
+      recheck: sessionNeedsRecheck(session),
     });
   } catch (error) {
     console.error("Session check error:", error);
