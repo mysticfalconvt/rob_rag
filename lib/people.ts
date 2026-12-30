@@ -147,11 +147,18 @@ export async function autoLinkUserToPerson(
       name: true,
       userName: true,
       email: true,
+      personAutoLinkTried: true,
       person: { select: { id: true } },
     },
   });
   if (!user) return null;
   if (user.person) return user.person.id;
+  // Only ever try once per account: an admin may have removed the link
+  if (user.personAutoLinkTried) return null;
+  await prisma.authUser.update({
+    where: { id: userId },
+    data: { personAutoLinkTried: true },
+  });
 
   const people = await prisma.person.findMany({
     where: { userId: null },

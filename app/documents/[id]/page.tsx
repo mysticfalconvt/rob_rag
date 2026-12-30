@@ -639,7 +639,9 @@ export default function DocumentDetailPage() {
                   </button>
                 ) : null
               }
-              pageExtra={(p) => (reocrTarget === p.pageNumber ? reocrForm : null)}
+              pageExtra={(p) =>
+                reocrTarget === p.pageNumber ? reocrForm : null
+              }
             />
           )}
         </div>

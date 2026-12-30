@@ -17,6 +17,9 @@ model AuthUser {
   authSubject       String?        @unique
   role              String         @default("user")
   isActive          Boolean        @default(true)
+  /// Set once the account has been matched to a household person (or tried),
+  /// so a link an admin removes is not re-made automatically
+  personAutoLinkTried Boolean @default(false)
   userName          String?
   userBio           String?
   userPreferences   String?

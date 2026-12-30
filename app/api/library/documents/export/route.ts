@@ -26,7 +26,7 @@ export const dynamic = "force-dynamic";
 /**
  * GET /api/library/documents/export
  * Query: collection=<id>, and/or the Documents list filters (q, type,
- * correspondent, person, tag, from, to, year, relativeYear, review).
+ * correspondent, person, tag, from, to, year, relativeYear, review, mine).
  * Streams a zip of the matching originals plus index.csv.
  * Add summary=1 for { count, totalBytes } instead of the zip.
  */
@@ -38,6 +38,10 @@ export async function GET(req: NextRequest) {
   const and: Prisma.DocumentWhereInput[] = [
     buildDocumentWhere(filterFromSearchParams(p)),
   ];
+  // Same "Mine" filter as the Documents list
+  if (p.get("mine") === "1") {
+    and.push({ people: { some: { person: { userId: auth.user.id } } } });
+  }
   let name = "Documents";
   const collectionId = p.get("collection");
   if (collectionId) {
