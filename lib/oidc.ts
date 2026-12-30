@@ -145,6 +145,26 @@ export async function beginLogin(
   return url.toString();
 }
 
+/**
+ * Compare issuers ignoring scheme and trailing slashes. Behind a reverse proxy
+ * Authentik can build the token's issuer as http:// while discovery says
+ * https://. The token comes straight from the token endpoint over TLS, so the
+ * host and path are what matter.
+ */
+function normalizeIssuer(value: string): string {
+  return value
+    .trim()
+    .replace(/^https?:\/\//i, "")
+    .replace(/\/+$/, "")
+    .toLowerCase();
+}
+
+function issuerMatches(iss: unknown, expected: string[]): boolean {
+  if (typeof iss !== "string") return false;
+  const actual = normalizeIssuer(iss);
+  return expected.some((e) => normalizeIssuer(e) === actual);
+}
+
 function decodeJwtPayload(jwt: string): Record<string, unknown> {
   const parts = jwt.split(".");
   if (parts.length !== 3) throw new Error("Malformed ID token");
@@ -206,7 +226,16 @@ export async function completeLogin(
   const claims = decodeJwtPayload(tokens.id_token);
   const aud = claims.aud;
   const audOk = Array.isArray(aud) ? aud.includes(clientId) : aud === clientId;
-  if (claims.iss !== doc.issuer) throw new Error("ID token issuer mismatch");
+  if (!issuerMatches(claims.iss, [doc.issuer, issuer()])) {
+    throw new Error(
+      `ID token issuer mismatch: got ${JSON.stringify(claims.iss)}, expected ${JSON.stringify(doc.issuer)}`,
+    );
+  }
+  if (claims.iss !== doc.issuer) {
+    console.warn(
+      `[Auth] ID token issuer ${JSON.stringify(claims.iss)} differs from discovery issuer ${JSON.stringify(doc.issuer)} only by scheme or trailing slash; accepting`,
+    );
+  }
   if (!audOk) throw new Error("ID token audience mismatch");
   if (typeof claims.exp !== "number" || claims.exp * 1000 < Date.now()) {
     throw new Error("ID token expired");
