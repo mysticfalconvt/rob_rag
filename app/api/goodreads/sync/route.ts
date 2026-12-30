@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireAuth } from "@/lib/session";
+import { adminOnlyResponse } from "@/lib/session";
 import { syncGoodreadsUser } from "@/lib/goodreadsWidget";
 
 export async function POST(req: NextRequest) {
   try {
-    await requireAuth(req);
+    // Admin only
+    const denied = await adminOnlyResponse(req);
+    if (denied) return denied;
     const { userId } = await req.json();
 
     if (!userId) {

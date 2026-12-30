@@ -219,3 +219,25 @@ export async function isAdmin(req: NextRequest): Promise<boolean> {
     return false;
   }
 }
+
+/**
+ * Admin gate for route handlers: returns a 401/403 response to send back, or
+ * null when the caller is an active admin.
+ */
+export async function adminOnlyResponse(
+  req: NextRequest,
+): Promise<NextResponse | null> {
+  try {
+    await requireAdmin(req);
+    return null;
+  } catch (error) {
+    const forbidden =
+      error instanceof Error && error.message.startsWith("Forbidden");
+    return NextResponse.json(
+      {
+        error: forbidden ? "Forbidden: Admin access required" : "Unauthorized",
+      },
+      { status: forbidden ? 403 : 401 },
+    );
+  }
+}

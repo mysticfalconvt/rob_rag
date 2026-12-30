@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { requireAuth } from "@/lib/session";
+import { adminOnlyResponse, requireAuth } from "@/lib/session";
 import { backgroundScheduler } from "@/lib/scheduler";
 
 /**
@@ -31,7 +31,9 @@ export async function GET(req: NextRequest) {
  */
 export async function POST(req: NextRequest) {
   try {
-    await requireAuth(req);
+    // Admin only
+    const denied = await adminOnlyResponse(req);
+    if (denied) return denied;
 
     const body = await req.json();
     const { action } = body;

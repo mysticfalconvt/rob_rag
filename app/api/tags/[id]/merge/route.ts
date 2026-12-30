@@ -2,7 +2,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { INDEX_JOB } from "@/lib/documents/constants";
 import { enqueueJob } from "@/lib/jobs/queue";
 import prisma from "@/lib/prisma";
-import { requireAuth } from "@/lib/session";
+import { adminOnlyResponse } from "@/lib/session";
 
 /**
  * POST - Merge this tag into another tag
@@ -14,7 +14,9 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   try {
-    await requireAuth(req);
+    // Admin only
+    const denied = await adminOnlyResponse(req);
+    if (denied) return denied;
     const { id: sourceTagId } = await params;
     const { targetTagId } = await req.json();
 
