@@ -613,6 +613,16 @@ export default function DocumentDetailPage() {
                 ))}
             </div>
           )}
+          {viewMode === "text" && doc.mimeType.startsWith("audio/") && (
+            // Voice note: play the recording above its transcript
+            // biome-ignore lint/a11y/useMediaCaption: the transcript is shown below
+            <audio
+              controls
+              preload="none"
+              src={doc.fileUrl}
+              style={{ width: "100%", maxWidth: 480, margin: "0.5rem 0" }}
+            />
+          )}
           {viewMode === "text" && (
             <PageTextView
               pages={doc.pages}

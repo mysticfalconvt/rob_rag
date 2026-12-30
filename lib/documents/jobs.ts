@@ -5,6 +5,7 @@ import { DEDUPE_SCAN_JOB, runDuplicateScan } from "./duplicates";
 import { EMAIL_IMPORT_JOB, runEmailImport } from "./emailImport";
 import { indexDocument } from "./indexing";
 import { LEGACY_MIGRATE_JOB, runLegacyMigration } from "./legacy";
+import { OCR_COMPARE_JOB, runOcrComparison } from "./ocrCompare";
 import { PAPERLESS_IMPORT_JOB, runPaperlessImport } from "./paperlessImport";
 import { processDocument } from "./process";
 import { reocrPages } from "./reocr";
@@ -33,6 +34,10 @@ export function registerDocumentJobs(): void {
   );
   registerJobHandler(EMAIL_IMPORT_JOB, async (payload) => {
     const r = await runEmailImport(payload ?? {});
+    return r as unknown as Prisma.InputJsonValue;
+  });
+  registerJobHandler(OCR_COMPARE_JOB, async (payload, ctx) => {
+    const r = await runOcrComparison(payload, ctx);
     return r as unknown as Prisma.InputJsonValue;
   });
   registerJobHandler(WATCH_FOLDER_JOB, async (payload) => {

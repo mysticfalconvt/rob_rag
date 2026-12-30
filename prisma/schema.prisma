@@ -215,6 +215,12 @@ model Settings {
   watchFolderMoveImported Boolean   @default(true) // Move imported files into an "Imported" subfolder
   watchFolderLastRun      DateTime?
   watchFolderLastResult   Json?
+  // Photos/files sent to the Matrix bot by linked household users go to the library
+  matrixDocumentImport    Boolean   @default(true)
+  // Voice notes: OpenAI-compatible /v1/audio/transcriptions (e.g. a local whisper server).
+  // Empty base URL hides the feature.
+  transcriptionBaseUrl    String?
+  transcriptionModel      String?
   createdAt               DateTime  @default(now())
   updatedAt               DateTime  @updatedAt
 }
@@ -571,7 +577,7 @@ model Document {
   statusMessage    String?
   ocrMethod        String? // text_layer | vision | mixed | plain_text
   ocrModel         String?
-  source           String // upload | camera | paperless | legacy | email | folder
+  source           String // upload | camera | paperless | legacy | email | folder | matrix | voice | web
   sourceRef        String? // Reference in the source system, e.g. "paperless:123"
   documentDate     DateTime? @db.Date // Date written on the document
   dateConfidence   String? // high | medium | low
@@ -821,4 +827,15 @@ model AuditLog {
   @@index([userId, at])
   @@index([action, at])
   @@index([targetType, targetId, at])
+}
+
+// "What should I read next?" results, cached per reader per day
+model BookSuggestionCache {
+  id              String   @id @default(uuid())
+  goodreadsUserId String
+  day             String // YYYY-MM-DD
+  suggestions     Json
+  createdAt       DateTime @default(now())
+
+  @@unique([goodreadsUserId, day])
 }

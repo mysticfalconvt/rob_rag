@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import BookSuggestions from "@/components/books/BookSuggestions";
 import ReadingStats from "@/components/books/ReadingStats";
 import { fetchJson, formatDate } from "@/components/documents/types";
 import { useAuth } from "@/hooks/useAuth";
@@ -229,7 +230,7 @@ export default function BooksPage() {
   const [myReaderId, setMyReaderId] = useState<string | null>(null);
   /** Initial reader chosen (from ?user= or the signed-in person) */
   const [ready, setReady] = useState(false);
-  const [view, setView] = useState<"books" | "stats">("books");
+  const [view, setView] = useState<"books" | "stats" | "next">("books");
   const [shelf, setShelf] = useState("read");
   const [q, setQ] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
@@ -247,6 +248,7 @@ export default function BooksPage() {
     const params = new URLSearchParams(window.location.search);
     const fromUrl = params.get("user");
     if (params.get("view") === "stats") setView("stats");
+    if (params.get("view") === "next") setView("next");
     const bookId = params.get("book");
     if (bookId) {
       fetchJson<BooksResponse>(
@@ -274,15 +276,15 @@ export default function BooksPage() {
     params.delete("book");
     // "Everyone" is saved explicitly so it isn't replaced by "me" on reload
     params.set("user", id || "all");
-    if (view === "stats") params.set("view", "stats");
+    if (view !== "books") params.set("view", view);
     else params.delete("view");
     window.history.replaceState(null, "", `/books?${params.toString()}`);
   };
 
-  const chooseView = (next: "books" | "stats") => {
+  const chooseView = (next: "books" | "stats" | "next") => {
     setView(next);
     const params = new URLSearchParams(window.location.search);
-    if (next === "stats") params.set("view", "stats");
+    if (next !== "books") params.set("view", next);
     else params.delete("view");
     const qs = params.toString();
     window.history.replaceState(null, "", qs ? `/books?${qs}` : "/books");
@@ -431,9 +433,25 @@ export default function BooksPage() {
         >
           <i className="fas fa-chart-bar" /> Stats
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === "next"}
+          className={`${docStyles.tab} ${view === "next" ? docStyles.tabActive : ""}`}
+          onClick={() => chooseView("next")}
+        >
+          <i className="fas fa-lightbulb" /> What next?
+        </button>
       </div>
 
-      {view === "stats" ? (
+      {view === "next" ? (
+        ready && (
+          <BookSuggestions
+            userId={user}
+            readerName={facets?.users.find((u) => u.id === user)?.name ?? null}
+          />
+        )
+      ) : view === "stats" ? (
         ready && (
           <ReadingStats
             userId={user}

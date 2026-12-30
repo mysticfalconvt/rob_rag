@@ -67,6 +67,8 @@ export async function processDocument(
         original,
         doc.originalFilename ?? undefined,
         doc.mimeType,
+        // Stored originals already passed ingest (voice notes are audio)
+        { allowAudio: doc.mimeType.startsWith("audio/") },
       );
       if (!type)
         throw new Error(`Unsupported stored file type: ${doc.mimeType}`);

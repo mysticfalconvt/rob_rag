@@ -14,6 +14,7 @@ import { runAgent } from "../agent/runAgent";
 import { getFastChatModel } from "../ai";
 import prisma from "../prisma";
 import { matrixClient } from "./client";
+import { handleMatrixMediaEvent, isMatrixMediaMessage } from "./documentImport";
 import { sendFormattedMessage } from "./sender";
 
 /**
@@ -605,6 +606,11 @@ export function initializeMessageHandler(): void {
     async (event: MatrixEvent, _room: Room | undefined) => {
       if (event.getType() !== "m.room.message") return;
       const content = event.getContent();
+      // Photos and files from household members go to the document library
+      if (isMatrixMediaMessage(content)) {
+        await handleMatrixMediaEvent(event);
+        return;
+      }
       if (content.msgtype !== "m.text") return;
       await handleMessage(event);
     },

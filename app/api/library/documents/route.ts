@@ -10,7 +10,7 @@ import {
 import { collectionWhere } from "@/lib/documents/collectionStore";
 import { enhanceDocumentPhoto } from "@/lib/documents/enhance";
 import { readCapturedAt } from "@/lib/documents/extract";
-import { detectFileType } from "@/lib/documents/fileTypes";
+import { detectAudioType, detectFileType } from "@/lib/documents/fileTypes";
 import { ingestDocument, UnsupportedFileError } from "@/lib/documents/ingest";
 import { notSupersededWhere } from "@/lib/documents/relations";
 import {
@@ -19,6 +19,10 @@ import {
   VISIBILITY_PRIVATE,
   visibleDocumentWhere,
 } from "@/lib/documents/visibility";
+import {
+  ingestVoiceNote,
+  TranscriptionNotConfiguredError,
+} from "@/lib/documents/voice";
 import prisma from "@/lib/prisma";
 import { isStorageConfigured } from "@/lib/storage";
 
@@ -265,18 +269,31 @@ export async function POST(req: NextRequest) {
   } else {
     for (const [i, b] of buffers.entries()) {
       try {
-        const { document, duplicate } = await ingestDocument({
-          buffer: b.buffer,
-          filename: b.name,
-          declaredMime: b.type,
-          source,
-          capturedAt:
-            capturedAt ??
-            exifCaptured[i] ??
-            (source === "camera" ? new Date() : null),
-          uploadedById: auth.user.id,
-          visibility,
-        });
+        // Audio files become voice notes when transcription is configured
+        const audio =
+          !detectFileType(b.buffer, b.name, b.type) &&
+          detectAudioType(b.buffer, b.name.split(".").pop()?.toLowerCase());
+        const { document, duplicate } = audio
+          ? await ingestVoiceNote({
+              buffer: b.buffer,
+              filename: b.name,
+              mimeType: b.type,
+              uploadedById: auth.user.id,
+              recordedAt: capturedAt,
+              visibility,
+            })
+          : await ingestDocument({
+              buffer: b.buffer,
+              filename: b.name,
+              declaredMime: b.type,
+              source,
+              capturedAt:
+                capturedAt ??
+                exifCaptured[i] ??
+                (source === "camera" ? new Date() : null),
+              uploadedById: auth.user.id,
+              visibility,
+            });
         results.push({
           filename: b.name,
           ...shown(document),
@@ -286,7 +303,8 @@ export async function POST(req: NextRequest) {
         results.push({
           filename: b.name,
           error:
-            error instanceof UnsupportedFileError
+            error instanceof UnsupportedFileError ||
+            error instanceof TranscriptionNotConfiguredError
               ? error.message
               : `Upload failed: ${error instanceof Error ? error.message : error}`,
         });
