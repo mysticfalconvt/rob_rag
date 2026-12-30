@@ -26,7 +26,8 @@ function SidebarContent({ appName }: SidebarContentProps) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const { user, logout } = useAuth();
 
-  const isActive = (path: string) => pathname === path;
+  const isActive = (path: string) =>
+    pathname === path || (path !== "/" && pathname?.startsWith(`${path}/`));
 
   useEffect(() => {
     const fetchConversations = async () => {
@@ -137,6 +138,15 @@ function SidebarContent({ appName }: SidebarContentProps) {
           >
             <i className="fas fa-plus"></i>
             <span>New Chat</span>
+          </Link>
+
+          <Link
+            href="/documents"
+            className={`${styles.link} ${isActive("/documents") ? styles.active : ""}`}
+            onClick={closeMobileMenu}
+          >
+            <i className="fas fa-file-invoice"></i>
+            <span>Documents</span>
           </Link>
 
           <Link

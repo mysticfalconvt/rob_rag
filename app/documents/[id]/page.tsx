@@ -1,0 +1,712 @@
+"use client";
+
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type DocumentDetail,
+  fetchJson,
+  formatBytes,
+  formatDate,
+  isBusy,
+  type Vocabulary,
+} from "@/components/documents/types";
+import styles from "../documents.module.css";
+
+interface FormState {
+  title: string;
+  documentType: string;
+  correspondent: string;
+  documentDate: string;
+  personIds: string[];
+  tagIds: string[];
+  summary: string;
+  notes: string;
+}
+
+function toForm(doc: DocumentDetail): FormState {
+  return {
+    title: doc.title,
+    documentType: doc.documentType?.name ?? "",
+    correspondent: doc.correspondent?.name ?? "",
+    documentDate: doc.documentDate ?? "",
+    personIds: doc.people.map((p) => p.id),
+    tagIds: doc.tags.map((t) => t.id),
+    summary: doc.summary ?? "",
+    notes: doc.notes ?? "",
+  };
+}
+
+const sameSet = (a: string[], b: string[]) =>
+  a.length === b.length && a.every((x) => b.includes(x));
+
+const CUSTOM_LABELS: Record<string, string> = {
+  amount: "Amount",
+  currency: "Currency",
+  dueDate: "Due date",
+  expirationDate: "Expires",
+};
+
+export default function DocumentDetailPage() {
+  const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const [doc, setDoc] = useState<DocumentDetail | null>(null);
+  const [vocab, setVocab] = useState<Vocabulary | null>(null);
+  const [form, setForm] = useState<FormState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [viewMode, setViewMode] = useState<"original" | "pages" | "text">(
+    "original",
+  );
+  const [showAllTags, setShowAllTags] = useState(false);
+
+  const load = useCallback(
+    async (resetForm = false) => {
+      try {
+        const d = await fetchJson<DocumentDetail>(
+          `/api/library/documents/${id}`,
+        );
+        setDoc(d);
+        setForm((prev) => (prev && !resetForm ? prev : toForm(d)));
+        setError(null);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Failed to load document");
+      }
+    },
+    [id],
+  );
+
+  useEffect(() => {
+    load(true);
+    fetchJson<Vocabulary>("/api/library/vocabulary")
+      .then(setVocab)
+      .catch(() => {});
+  }, [load]);
+
+  // Poll while the pipeline is working on it, then refresh the form
+  const busy = doc ? isBusy(doc.status) : false;
+  useEffect(() => {
+    if (!busy) return;
+    const timer = setInterval(() => load(), 3000);
+    return () => clearInterval(timer);
+  }, [busy, load]);
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    if (wasBusy.current && !busy) {
+      load(true);
+      fetchJson<Vocabulary>("/api/library/vocabulary")
+        .then(setVocab)
+        .catch(() => {});
+    }
+    wasBusy.current = busy;
+  }, [busy, load]);
+
+  // Text-only documents have nothing to embed
+  useEffect(() => {
+    if (!doc) return;
+    if (
+      !doc.mimeType.startsWith("image/") &&
+      doc.mimeType !== "application/pdf"
+    ) {
+      setViewMode("text");
+    }
+  }, [doc]);
+
+  const dirty = useMemo(() => {
+    if (!doc || !form) return false;
+    const base = toForm(doc);
+    return (
+      base.title !== form.title ||
+      base.documentType !== form.documentType ||
+      base.correspondent !== form.correspondent ||
+      base.documentDate !== form.documentDate ||
+      !sameSet(base.personIds, form.personIds) ||
+      !sameSet(base.tagIds, form.tagIds) ||
+      base.summary !== form.summary ||
+      base.notes !== form.notes
+    );
+  }, [doc, form]);
+
+  const patch = async (body: Record<string, unknown>, message: string) => {
+    setSaving(true);
+    setError(null);
+    try {
+      await fetchJson(`/api/library/documents/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      await load(true);
+      setNotice(message);
+      setTimeout(() => setNotice(null), 3000);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Save failed");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const save = async (markReviewed = false) => {
+    if (!doc || !form) return;
+    const base = toForm(doc);
+    const body: Record<string, unknown> = {};
+    if (form.title.trim() && form.title !== base.title) body.title = form.title;
+    if (form.documentType !== base.documentType) {
+      const match = vocab?.types.find(
+        (t) => t.name.toLowerCase() === form.documentType.trim().toLowerCase(),
+      );
+      if (!form.documentType.trim()) body.documentTypeId = null;
+      else if (match) body.documentTypeId = match.id;
+      else body.documentTypeName = form.documentType.trim();
+    }
+    if (form.correspondent !== base.correspondent) {
+      const name = form.correspondent.trim();
+      const match = vocab?.correspondents.find(
+        (c) =>
+          c.name.toLowerCase() === name.toLowerCase() ||
+          c.aliases.some((a) => a.toLowerCase() === name.toLowerCase()),
+      );
+      if (!name) body.correspondentId = null;
+      else if (match) body.correspondentId = match.id;
+      else body.correspondentName = name;
+    }
+    if (form.documentDate !== base.documentDate) {
+      body.documentDate = form.documentDate || null;
+    }
+    if (!sameSet(form.personIds, base.personIds))
+      body.personIds = form.personIds;
+    if (!sameSet(form.tagIds, base.tagIds)) body.tagIds = form.tagIds;
+    if (form.summary !== base.summary) body.summary = form.summary || null;
+    if (form.notes !== base.notes) body.notes = form.notes || null;
+    if (markReviewed) body.reviewed = true;
+    if (Object.keys(body).length === 0) return;
+    await patch(body, markReviewed ? "Saved and marked reviewed" : "Saved");
+  };
+
+  const reprocess = async (mode: "metadata" | "ocr" | "full") => {
+    const confirmText =
+      mode === "ocr"
+        ? "Re-run OCR on every page with the vision model? This can take a few minutes."
+        : null;
+    if (confirmText && !window.confirm(confirmText)) return;
+    setError(null);
+    try {
+      await fetchJson(`/api/library/documents/${id}/reprocess`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          metadataOnly: mode === "metadata",
+          forceOcr: mode === "ocr",
+        }),
+      });
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not reprocess");
+    }
+  };
+
+  const remove = async () => {
+    if (!doc) return;
+    if (!window.confirm(`Delete "${doc.title}" and its file permanently?`)) {
+      return;
+    }
+    try {
+      await fetchJson(`/api/library/documents/${id}`, { method: "DELETE" });
+      router.push("/documents");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Delete failed");
+    }
+  };
+
+  if (!doc || !form) {
+    return (
+      <div className={styles.page}>
+        <Link href="/documents" className={styles.buttonGhost}>
+          <i className="fas fa-arrow-left" /> Documents
+        </Link>
+        <div className={styles.empty}>
+          {error ?? (
+            <>
+              <i className="fas fa-spinner fa-spin" /> Loading…
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const fs = doc.fieldStatus ?? {};
+  const suggested = (field: string) =>
+    fs[field] === "suggested" ? (
+      <span className={styles.suggestedDot} title="Suggested by AI">
+        AI
+      </span>
+    ) : null;
+
+  const isPdf = doc.mimeType === "application/pdf";
+  const isImage = doc.mimeType.startsWith("image/");
+  const hasPageImages = doc.pages.some((p) => p.imageUrl);
+  const custom = Object.entries(doc.customFields ?? {}).filter(
+    ([key, value]) => key in CUSTOM_LABELS && value != null && value !== "",
+  );
+  const paperless = (doc.customFields as Record<string, any> | null)?.paperless;
+
+  const visibleTags = (vocab?.tags ?? []).filter(
+    (t) =>
+      form.tagIds.includes(t.id) ||
+      (t.status === "approved" && (showAllTags || t.documentCount > 0)),
+  );
+
+  return (
+    <div className={styles.page}>
+      <div className={styles.header}>
+        <div>
+          <Link href="/documents" className={styles.buttonGhost}>
+            <i className="fas fa-arrow-left" /> Documents
+          </Link>
+          <h1>{doc.title}</h1>
+          <div className={styles.muted}>
+            {[
+              doc.documentType?.name,
+              doc.correspondent?.name,
+              formatDate(doc.documentDate),
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </div>
+        </div>
+        <div className={styles.headerActions}>
+          <a
+            href={`${doc.fileUrl}?download=1`}
+            className={styles.button}
+            download={doc.originalFilename}
+          >
+            <i className="fas fa-download" /> Download
+          </a>
+          <a
+            href={doc.fileUrl}
+            target="_blank"
+            rel="noreferrer"
+            className={styles.button}
+          >
+            <i className="fas fa-external-link-alt" /> Open
+          </a>
+          <button
+            type="button"
+            className={styles.button}
+            disabled={busy}
+            onClick={() => reprocess("metadata")}
+            title="Re-run auto-tagging using the existing text. Confirmed fields are kept."
+          >
+            <i className="fas fa-magic" /> Re-tag
+          </button>
+          <button
+            type="button"
+            className={styles.button}
+            disabled={busy}
+            onClick={() => reprocess("ocr")}
+            title="Re-OCR every page with the vision model, then re-tag"
+          >
+            <i className="fas fa-eye" /> Re-OCR
+          </button>
+          <button
+            type="button"
+            className={styles.buttonDanger}
+            onClick={remove}
+          >
+            <i className="fas fa-trash" />
+          </button>
+        </div>
+      </div>
+
+      {busy && (
+        <div className={styles.banner}>
+          <i className="fas fa-spinner fa-spin" />
+          <span>
+            {doc.status === "pending" ? "Waiting in queue…" : "Processing…"}
+            {doc.statusMessage ? ` ${doc.statusMessage}` : ""}
+          </span>
+          {doc.job?.progress != null && (
+            <div className={styles.progress}>
+              <div style={{ width: `${doc.job.progress}%` }} />
+            </div>
+          )}
+        </div>
+      )}
+      {doc.status === "error" && (
+        <div className={`${styles.banner} ${styles.bannerError}`}>
+          <i className="fas fa-exclamation-triangle" />
+          <span>
+            Processing failed:{" "}
+            {doc.statusMessage || doc.job?.lastError || "unknown error"}
+          </span>
+          <button
+            type="button"
+            className={`${styles.button} ${styles.small}`}
+            onClick={() => reprocess("full")}
+          >
+            Retry
+          </button>
+        </div>
+      )}
+      {doc.status === "ready" && doc.statusMessage && (
+        <div className={`${styles.banner} ${styles.bannerWarn}`}>
+          <i className="fas fa-info-circle" /> {doc.statusMessage}
+        </div>
+      )}
+      {doc.status === "ready" && doc.needsReview && (
+        <div className={`${styles.banner} ${styles.bannerWarn}`}>
+          <i className="fas fa-clipboard-check" />
+          <span>
+            Fields marked <b>AI</b> were filled in automatically. Check them,
+            then confirm.
+          </span>
+          <button
+            type="button"
+            className={`${styles.buttonPrimary} ${styles.small}`}
+            disabled={saving}
+            onClick={() => save(true)}
+          >
+            <i className="fas fa-check" />{" "}
+            {dirty ? "Save & confirm" : "Looks right"}
+          </button>
+        </div>
+      )}
+      {error && (
+        <div className={`${styles.banner} ${styles.bannerError}`}>{error}</div>
+      )}
+      {notice && (
+        <div className={styles.banner}>
+          <i className={`fas fa-check ${styles.ok}`} /> {notice}
+        </div>
+      )}
+
+      <div className={styles.detail}>
+        <div>
+          <div className={styles.tabs}>
+            {(isPdf || isImage) && (
+              <button
+                type="button"
+                className={`${styles.tab} ${viewMode === "original" ? styles.tabActive : ""}`}
+                onClick={() => setViewMode("original")}
+              >
+                Original
+              </button>
+            )}
+            {hasPageImages && (
+              <button
+                type="button"
+                className={`${styles.tab} ${viewMode === "pages" ? styles.tabActive : ""}`}
+                onClick={() => setViewMode("pages")}
+              >
+                Page images
+              </button>
+            )}
+            <button
+              type="button"
+              className={`${styles.tab} ${viewMode === "text" ? styles.tabActive : ""}`}
+              onClick={() => setViewMode("text")}
+            >
+              Text
+            </button>
+          </div>
+
+          {viewMode === "original" && (
+            <div className={styles.viewer}>
+              {isPdf ? (
+                <iframe src={doc.fileUrl} title={doc.title} />
+              ) : (
+                // biome-ignore lint/performance/noImgElement: authenticated API image
+                <img src={doc.fileUrl} alt={doc.title} />
+              )}
+            </div>
+          )}
+          {viewMode === "pages" && (
+            <div className={`${styles.viewer} ${styles.pageImages}`}>
+              {doc.pages
+                .filter((p) => p.imageUrl)
+                .map((p) => (
+                  // biome-ignore lint/performance/noImgElement: authenticated API image
+                  <img
+                    key={p.pageNumber}
+                    src={p.imageUrl!}
+                    alt={`Page ${p.pageNumber}`}
+                    loading="lazy"
+                  />
+                ))}
+            </div>
+          )}
+          {viewMode === "text" && (
+            <div>
+              {doc.pages.length === 0 && (
+                <div className={styles.empty}>No text extracted yet.</div>
+              )}
+              {doc.pages.map((p) => (
+                <details key={p.pageNumber} open={doc.pages.length <= 3}>
+                  <summary className={styles.muted}>
+                    Page {p.pageNumber}
+                    {p.ocrMethod ? ` · ${p.ocrMethod}` : ""}
+                  </summary>
+                  <pre className={styles.pageText}>{p.text || "(no text)"}</pre>
+                </details>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div>
+          <div className={styles.panel}>
+            <h2>
+              Details
+              <button
+                type="button"
+                className={`${styles.buttonPrimary} ${styles.small}`}
+                disabled={!dirty || saving}
+                onClick={() => save(false)}
+              >
+                {saving ? "Saving…" : "Save"}
+              </button>
+            </h2>
+
+            <div className={styles.field}>
+              <label htmlFor="doc-title">Title {suggested("title")}</label>
+              <input
+                id="doc-title"
+                className={styles.input}
+                value={form.title}
+                onChange={(e) => setForm({ ...form, title: e.target.value })}
+              />
+            </div>
+
+            <div className={styles.fieldRow}>
+              <div className={styles.field}>
+                <label htmlFor="doc-type">
+                  Type {suggested("documentType")}
+                </label>
+                <input
+                  id="doc-type"
+                  className={styles.input}
+                  list="doc-types"
+                  value={form.documentType}
+                  onChange={(e) =>
+                    setForm({ ...form, documentType: e.target.value })
+                  }
+                />
+                <datalist id="doc-types">
+                  {vocab?.types.map((t) => (
+                    <option key={t.id} value={t.name} />
+                  ))}
+                </datalist>
+              </div>
+              <div className={styles.field}>
+                <label htmlFor="doc-date">
+                  Document date {suggested("documentDate")}
+                  {doc.dateConfidence &&
+                    doc.dateConfidence !== "high" &&
+                    fs.documentDate !== "confirmed" && (
+                      <span>({doc.dateConfidence} confidence)</span>
+                    )}
+                </label>
+                <input
+                  id="doc-date"
+                  type="date"
+                  className={styles.input}
+                  value={form.documentDate}
+                  onChange={(e) =>
+                    setForm({ ...form, documentDate: e.target.value })
+                  }
+                />
+              </div>
+            </div>
+
+            <div className={styles.field}>
+              <label htmlFor="doc-from">
+                From {suggested("correspondent")}
+              </label>
+              <input
+                id="doc-from"
+                className={styles.input}
+                list="doc-correspondents"
+                value={form.correspondent}
+                onChange={(e) =>
+                  setForm({ ...form, correspondent: e.target.value })
+                }
+              />
+              <datalist id="doc-correspondents">
+                {vocab?.correspondents.map((c) => (
+                  <option key={c.id} value={c.name} />
+                ))}
+              </datalist>
+            </div>
+
+            <div className={styles.field}>
+              <span className={styles.fieldLabel}>
+                For {suggested("people")}
+              </span>
+              <div className={styles.tagPicker}>
+                {(vocab?.people ?? []).map((p) => {
+                  const on = form.personIds.includes(p.id);
+                  return (
+                    <button
+                      type="button"
+                      key={p.id}
+                      className={`${styles.tagOption} ${on ? styles.tagOptionOn : ""}`}
+                      onClick={() =>
+                        setForm({
+                          ...form,
+                          personIds: on
+                            ? form.personIds.filter((x) => x !== p.id)
+                            : [...form.personIds, p.id],
+                        })
+                      }
+                    >
+                      <i className="fas fa-user" /> {p.name}
+                    </button>
+                  );
+                })}
+                {vocab && vocab.people.length === 0 && (
+                  <span className={styles.muted}>
+                    No household members yet.{" "}
+                    <Link href="/documents/manage">Add people</Link>
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className={styles.field}>
+              <span className={styles.fieldLabel}>
+                Tags {suggested("tags")}
+                <button
+                  type="button"
+                  className={styles.chipButton}
+                  onClick={() => setShowAllTags((v) => !v)}
+                >
+                  ({showAllTags ? "show used tags" : "show all tags"})
+                </button>
+              </span>
+              <div className={styles.tagPicker}>
+                {visibleTags.map((t) => {
+                  const on = form.tagIds.includes(t.id);
+                  return (
+                    <button
+                      type="button"
+                      key={t.id}
+                      className={`${styles.tagOption} ${on ? styles.tagOptionOn : ""}`}
+                      title={
+                        t.status === "pending"
+                          ? "New tag suggested by AI (pending approval)"
+                          : (t.description ?? undefined)
+                      }
+                      onClick={() =>
+                        setForm({
+                          ...form,
+                          tagIds: on
+                            ? form.tagIds.filter((x) => x !== t.id)
+                            : [...form.tagIds, t.id],
+                        })
+                      }
+                    >
+                      {t.name}
+                      {t.status === "pending" && (
+                        <span className={styles.suggestedDot}>new</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className={styles.field}>
+              <label htmlFor="doc-summary">
+                Summary {suggested("summary")}
+              </label>
+              <textarea
+                id="doc-summary"
+                className={styles.textarea}
+                value={form.summary}
+                onChange={(e) => setForm({ ...form, summary: e.target.value })}
+              />
+            </div>
+
+            <div className={styles.field}>
+              <label htmlFor="doc-notes">Notes</label>
+              <textarea
+                id="doc-notes"
+                className={styles.textarea}
+                value={form.notes}
+                onChange={(e) => setForm({ ...form, notes: e.target.value })}
+              />
+            </div>
+          </div>
+
+          <div className={styles.panel}>
+            <h2>File</h2>
+            <dl className={styles.meta}>
+              {custom.map(([key, value]) => (
+                <div key={key} style={{ display: "contents" }}>
+                  <dt>{CUSTOM_LABELS[key]}</dt>
+                  <dd>
+                    {key.endsWith("Date")
+                      ? formatDate(String(value))
+                      : String(value)}
+                  </dd>
+                </div>
+              ))}
+              <dt>Filename</dt>
+              <dd>{doc.originalFilename}</dd>
+              <dt>Size</dt>
+              <dd>
+                {formatBytes(doc.sizeBytes)}
+                {doc.pageCount
+                  ? ` · ${doc.pageCount} page${doc.pageCount === 1 ? "" : "s"}`
+                  : ""}
+              </dd>
+              <dt>Source</dt>
+              <dd>
+                {doc.source}
+                {doc.uploadedBy?.name ? ` by ${doc.uploadedBy.name}` : ""}
+                {paperless?.id ? ` (Paperless #${paperless.id})` : ""}
+              </dd>
+              {doc.capturedAt && (
+                <>
+                  <dt>Scanned</dt>
+                  <dd>{new Date(doc.capturedAt).toLocaleString()}</dd>
+                </>
+              )}
+              <dt>Added</dt>
+              <dd>{new Date(doc.importedAt).toLocaleString()}</dd>
+              {doc.processedAt && (
+                <>
+                  <dt>Processed</dt>
+                  <dd>{new Date(doc.processedAt).toLocaleString()}</dd>
+                </>
+              )}
+              {doc.ocrMethod && (
+                <>
+                  <dt>Text from</dt>
+                  <dd>
+                    {doc.ocrMethod}
+                    {doc.ocrModel ? ` (${doc.ocrModel})` : ""}
+                  </dd>
+                </>
+              )}
+              {doc.language && (
+                <>
+                  <dt>Language</dt>
+                  <dd>{doc.language}</dd>
+                </>
+              )}
+              {doc.asn != null && (
+                <>
+                  <dt>ASN</dt>
+                  <dd>{doc.asn}</dd>
+                </>
+              )}
+            </dl>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
