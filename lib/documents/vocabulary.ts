@@ -1,0 +1,224 @@
+import prisma from "../prisma";
+
+/**
+ * Controlled vocabularies the tagger chooses from.
+ *
+ * Tagging design (docs/documents-rework.md): type, sender (correspondent),
+ * people and dates are fields, not tags. Tags are cross-cutting topics only,
+ * kept small by making the model choose from the existing list.
+ */
+
+export const DEFAULT_DOCUMENT_TYPES: Array<{
+  name: string;
+  description: string;
+}> = [
+  { name: "invoice", description: "Request for payment for goods or services" },
+  { name: "receipt", description: "Proof of a completed purchase or payment" },
+  {
+    name: "bill",
+    description: "Recurring utility, phone, internet or service bill",
+  },
+  {
+    name: "bank statement",
+    description: "Checking, savings or brokerage account statement",
+  },
+  {
+    name: "credit card statement",
+    description: "Monthly credit card statement",
+  },
+  {
+    name: "tax document",
+    description:
+      "W-2, 1099, 1098, tax return, property tax or other tax paperwork",
+  },
+  { name: "pay stub", description: "Paycheck or earnings statement" },
+  {
+    name: "check",
+    description: "A check (payment written to or from someone) or deposit slip",
+  },
+  {
+    name: "insurance",
+    description:
+      "Insurance policy, declarations page, card or explanation of benefits",
+  },
+  {
+    name: "medical record",
+    description:
+      "Visit summary, test result, referral, immunization or other health record",
+  },
+  { name: "prescription", description: "Prescription or pharmacy document" },
+  {
+    name: "letter",
+    description: "General correspondence or notice addressed to someone",
+  },
+  {
+    name: "contract",
+    description: "Agreement, lease, terms or signed contract",
+  },
+  {
+    name: "legal",
+    description:
+      "Court, attorney, will, power of attorney or other legal document",
+  },
+  {
+    name: "government",
+    description:
+      "Letter or form from a government agency (DMV, IRS, town, state)",
+  },
+  {
+    name: "identification",
+    description: "ID card, passport, license, birth or social security card",
+  },
+  {
+    name: "certificate",
+    description: "Certificate, diploma, award or registration",
+  },
+  {
+    name: "warranty",
+    description: "Warranty, guarantee or product registration",
+  },
+  {
+    name: "manual",
+    description: "Product manual, instructions or specifications",
+  },
+  {
+    name: "school",
+    description: "Report card, school letter, enrollment or transcript",
+  },
+  { name: "form", description: "Blank or filled-in form or application" },
+  {
+    name: "vehicle",
+    description:
+      "Title, registration, inspection or service record for a vehicle",
+  },
+  {
+    name: "property",
+    description: "Deed, mortgage, closing, HOA or home improvement document",
+  },
+  {
+    name: "ticket",
+    description:
+      "Event, travel or admission ticket, boarding pass or itinerary",
+  },
+  { name: "note", description: "Handwritten or informal note, list or memo" },
+  { name: "other", description: "Anything that fits none of the other types" },
+];
+
+export async function ensureDefaultDocumentTypes(): Promise<void> {
+  const count = await prisma.documentType.count();
+  if (count > 0) return;
+  await prisma.documentType.createMany({
+    data: DEFAULT_DOCUMENT_TYPES,
+    skipDuplicates: true,
+  });
+}
+
+export interface Vocabulary {
+  types: Array<{ id: string; name: string; description: string | null }>;
+  correspondents: Array<{ id: string; name: string; aliases: string[] }>;
+  people: Array<{
+    id: string;
+    name: string;
+    aliases: string[];
+    relationship: string | null;
+  }>;
+  tags: Array<{
+    id: string;
+    name: string;
+    description: string | null;
+    status: string;
+  }>;
+  householdAddress: string | null;
+}
+
+export async function loadVocabulary(): Promise<Vocabulary> {
+  await ensureDefaultDocumentTypes();
+  const [types, correspondents, people, tags, settings] = await Promise.all([
+    prisma.documentType.findMany({
+      select: { id: true, name: true, description: true },
+      orderBy: { name: "asc" },
+    }),
+    prisma.correspondent.findMany({
+      select: { id: true, name: true, aliases: true },
+      orderBy: { name: "asc" },
+    }),
+    prisma.person.findMany({
+      select: { id: true, name: true, aliases: true, relationship: true },
+      orderBy: { name: "asc" },
+    }),
+    prisma.tag.findMany({
+      select: { id: true, name: true, description: true, status: true },
+      orderBy: { name: "asc" },
+    }),
+    prisma.settings.findFirst({ select: { householdAddress: true } }),
+  ]);
+  return {
+    types,
+    correspondents,
+    people,
+    tags,
+    householdAddress: settings?.householdAddress ?? null,
+  };
+}
+
+/** Normalize an organization or person name for matching. */
+export function normalizeName(name: string): string {
+  return name
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9 ]+/g, " ")
+    .replace(
+      /\b(inc|llc|ltd|corp|corporation|co|company|na|n a|plc|the|of america|bank)\b/g,
+      " ",
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Find an existing correspondent matching a name (exact, alias, or containment). */
+export function matchCorrespondent(
+  name: string,
+  correspondents: Vocabulary["correspondents"],
+): Vocabulary["correspondents"][number] | null {
+  const target = normalizeName(name);
+  if (!target) return null;
+  for (const c of correspondents) {
+    const names = [c.name, ...c.aliases].map(normalizeName);
+    if (names.includes(target)) return c;
+  }
+  if (target.length >= 4) {
+    for (const c of correspondents) {
+      const names = [c.name, ...c.aliases]
+        .map(normalizeName)
+        .filter((n) => n.length >= 4);
+      if (
+        names.some(
+          (n) =>
+            new RegExp(`\\b${escapeRegex(n)}\\b`).test(target) ||
+            new RegExp(`\\b${escapeRegex(target)}\\b`).test(n),
+        )
+      ) {
+        return c;
+      }
+    }
+  }
+  return null;
+}
+
+export function matchPerson(
+  name: string,
+  people: Vocabulary["people"],
+): Vocabulary["people"][number] | null {
+  const target = normalizeName(name);
+  if (!target) return null;
+  for (const p of people) {
+    if ([p.name, ...p.aliases].map(normalizeName).includes(target)) return p;
+  }
+  return null;
+}
+
+function escapeRegex(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}

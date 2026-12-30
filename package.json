@@ -26,6 +26,7 @@
     "@tanstack/react-virtual": "^3.14.26",
     "chokidar": "^5.0.0",
     "cron-parser": "^5.10.4",
+    "exif-reader": "^2.0.3",
     "googleapis": "^189.0.0",
     "graphicsmagick": "^0.0.1",
     "gray-matter": "^4.0.3",
