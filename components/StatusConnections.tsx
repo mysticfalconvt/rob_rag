@@ -16,6 +16,12 @@ interface ConnectionStatus {
   paperless: "connected" | "disconnected" | "not_configured" | "disabled";
   goodreads: "connected" | "not_configured";
   goodreadsUsers?: GoodreadsUserStatus[];
+  storage?: "configured" | "not_configured";
+  models?: {
+    chatModel: string;
+    embeddingModel: string;
+    visionModel: string | null;
+  };
 }
 
 interface StatusConnectionsProps {
@@ -38,6 +44,23 @@ export default function StatusConnections({ status }: StatusConnectionsProps) {
           {status.lmStudio}
         </span>
       </div>
+      {status.models && (
+        <div className={styles.models}>
+          <div>Chat: {status.models.chatModel}</div>
+          <div>Embeddings: {status.models.embeddingModel}</div>
+          <div>Vision / OCR: {status.models.visionModel ?? "not set"}</div>
+        </div>
+      )}
+      {status.storage && (
+        <div className={styles.item}>
+          <span>Document storage (S3)</span>
+          <span
+            className={`${styles.badge} ${styles[status.storage === "configured" ? "connected" : "not_configured"]}`}
+          >
+            {status.storage.replace("_", " ")}
+          </span>
+        </div>
+      )}
       <div className={styles.item}>
         <span>Paperless-ngx</span>
         <span className={`${styles.badge} ${styles[status.paperless]}`}>

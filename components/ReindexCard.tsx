@@ -3,89 +3,71 @@
 import styles from "./ReindexCard.module.css";
 
 interface ReindexCardProps {
+  documents?: number;
+  files?: number;
   paperlessDocuments?: number;
+  paperlessEnabled?: boolean;
   goodreadsBooks?: number;
   calendarEvents?: number;
   isReindexing: string | null;
   onReindexSource: (source: string, label: string) => void;
 }
 
+/** Full regeneration of every embedding for one source. */
 export default function ReindexCard({
+  documents,
+  files,
   paperlessDocuments,
+  paperlessEnabled,
   goodreadsBooks,
   calendarEvents,
   isReindexing,
   onReindexSource,
 }: ReindexCardProps) {
+  const count = (n?: number) => (n !== undefined ? ` (${n})` : "");
+  const button = (source: string, label: string, icon: string, n?: number) => (
+    <button
+      type="button"
+      onClick={() => onReindexSource(source, label)}
+      disabled={isReindexing !== null}
+      className={styles.reindexButton}
+    >
+      <i
+        className={`fas ${icon} ${isReindexing === source ? "fa-spin" : ""}`}
+      />
+      {isReindexing === source ? "Reindexing..." : `${label}${count(n)}`}
+    </button>
+  );
+
   return (
     <div className={styles.card}>
       <h2>Reindex by Source (Full Regeneration)</h2>
       <p className={styles.description}>
-        Reindex regenerates ALL embeddings for the selected source. Use this if embeddings need to be rebuilt from scratch (e.g., after model changes). For Calendar, this also removes all existing events and re-syncs from Google (useful to exclude birthday events).
+        Regenerates every embedding for one source, e.g. after changing the
+        embedding model. Library documents are re-embedded in the background
+        queue. Calendar also removes all events and re-syncs them from Google.
       </p>
       <div className={styles.reindexButtons}>
-        <button
-          onClick={() => onReindexSource("uploaded", "Uploaded")}
-          disabled={isReindexing !== null}
-          className={styles.reindexButton}
-        >
-          <i
-            className={`fas fa-upload ${isReindexing === "uploaded" ? "fa-spin" : ""}`}
-          ></i>
-          {isReindexing === "uploaded" ? "Reindexing..." : "Reindex Uploaded"}
-        </button>
-        <button
-          onClick={() => onReindexSource("synced", "Synced")}
-          disabled={isReindexing !== null}
-          className={styles.reindexButton}
-        >
-          <i
-            className={`fas fa-sync ${isReindexing === "synced" ? "fa-spin" : ""}`}
-          ></i>
-          {isReindexing === "synced" ? "Reindexing..." : "Reindex Synced"}
-        </button>
-        {paperlessDocuments !== undefined && paperlessDocuments > 0 && (
-          <button
-            onClick={() => onReindexSource("paperless", "Paperless")}
-            disabled={isReindexing !== null}
-            className={styles.reindexButton}
-          >
-            <i
-              className={`fas fa-file-archive ${isReindexing === "paperless" ? "fa-spin" : ""}`}
-            ></i>
-            {isReindexing === "paperless"
-              ? "Reindexing..."
-              : `Reindex Paperless (${paperlessDocuments})`}
-          </button>
-        )}
-        {goodreadsBooks !== undefined && goodreadsBooks > 0 && (
-          <button
-            onClick={() => onReindexSource("goodreads", "Goodreads")}
-            disabled={isReindexing !== null}
-            className={styles.reindexButton}
-          >
-            <i
-              className={`fas fa-book ${isReindexing === "goodreads" ? "fa-spin" : ""}`}
-            ></i>
-            {isReindexing === "goodreads"
-              ? "Reindexing..."
-              : `Reindex Goodreads (${goodreadsBooks})`}
-          </button>
-        )}
-        {calendarEvents !== undefined && calendarEvents > 0 && (
-          <button
-            onClick={() => onReindexSource("google-calendar", "Google Calendar")}
-            disabled={isReindexing !== null}
-            className={styles.reindexButton}
-          >
-            <i
-              className={`fas fa-calendar ${isReindexing === "google-calendar" ? "fa-spin" : ""}`}
-            ></i>
-            {isReindexing === "google-calendar"
-              ? "Reindexing..."
-              : `Reindex Calendar (${calendarEvents})`}
-          </button>
-        )}
+        {button("document", "Document library", "fa-folder-open", documents)}
+        {button("synced", "Notes & files", "fa-sticky-note", files)}
+        {paperlessEnabled &&
+          button(
+            "paperless",
+            "Paperless, not yet imported",
+            "fa-file-archive",
+            paperlessDocuments,
+          )}
+        {goodreadsBooks !== undefined &&
+          goodreadsBooks > 0 &&
+          button("goodreads", "Goodreads", "fa-book", goodreadsBooks)}
+        {calendarEvents !== undefined &&
+          calendarEvents > 0 &&
+          button(
+            "google-calendar",
+            "Google Calendar",
+            "fa-calendar-alt",
+            calendarEvents,
+          )}
       </div>
     </div>
   );

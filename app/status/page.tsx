@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import StatusConnections from "@/components/StatusConnections";
-import StatisticsCard from "@/components/StatisticsCard";
+import AttentionCard from "@/components/AttentionCard";
+import StatisticsCard, { type IndexSource } from "@/components/StatisticsCard";
 import ReindexCard from "@/components/ReindexCard";
 import ScanCard from "@/components/ScanCard";
 import DataSyncCard from "@/components/DataSyncCard";
@@ -23,17 +24,17 @@ interface SystemStatus {
   lmStudio: "connected" | "disconnected";
   paperless: "connected" | "disconnected" | "not_configured" | "disabled";
   paperlessEnabled?: boolean;
+  storage: "configured" | "not_configured";
   goodreads: "connected" | "not_configured";
   goodreadsUsers?: GoodreadsUserStatus[];
-  totalFiles: number;
+  index: IndexSource[];
   totalChunks: number;
-  uploadedFiles?: number;
-  syncedFiles?: number;
-  paperlessDocuments?: number;
-  goodreadsUserCount?: number;
-  goodreadsBooks?: number;
-  calendarEvents?: number;
-  averageChunksPerFile?: number;
+  queue: {
+    queued: number;
+    running: number;
+    failedRecently: { type: string; lastError: string | null; updatedAt: string }[];
+  };
+  failedFiles: { filePath: string; source: string; lastIndexed: string | null }[];
   dailySyncTime?: string;
   dailySyncLastRun?: string;
   dailySyncLastStatus?: string;
@@ -41,6 +42,7 @@ interface SystemStatus {
   config: {
     embeddingModel: string;
     chatModel: string;
+    visionModel: string | null;
   };
 }
 
@@ -135,7 +137,7 @@ export default function StatusPage() {
       if (res.ok) {
         const data = await res.json();
         alert(
-          `✅ Scan complete! Local: ${data.localIndexed}/${data.localDeleted}, Paperless: ${data.paperlessIndexed}/${data.paperlessDeleted}`,
+          `✅ Scan complete!\nNotes & files: ${data.localIndexed} indexed, ${data.localDeleted} removed\nPaperless: ${data.paperlessIndexed} indexed, ${data.paperlessDeleted} removed`,
         );
         await fetchStatus();
       } else {
@@ -151,8 +153,8 @@ export default function StatusPage() {
 
   const handleForceReindexAll = async () => {
     const confirmed = confirm(
-      "⚠️ Force Reindex All Files\n\n" +
-        "This will clear the entire index and re-scan all documents from scratch.\n" +
+      "⚠️ Rebuild index\n\n" +
+        "This clears the notes, files, Paperless and Goodreads index and rebuilds it from scratch. Library documents and calendar events are kept.\n" +
         "This may take several minutes depending on the number of files.\n\n" +
         "Are you sure you want to continue?",
     );
@@ -232,9 +234,29 @@ export default function StatusPage() {
     }
   };
 
+  const handleRetryFiles = async () => {
+    setIsReindexing("failed");
+    try {
+      const res = await fetch("/api/reindex/source", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ source: "failed" }),
+      });
+      const data = await res.json();
+      alert(res.ok ? `✅ ${data.message}` : `❌ ${data.details || data.error}`);
+      await fetchStatus();
+    } catch {
+      alert("❌ Retry failed");
+    } finally {
+      setIsReindexing(null);
+    }
+  };
+
   if (isLoading) return <div className={styles.loading}>Loading status...</div>;
   if (!status)
     return <div className={styles.error}>Failed to load status.</div>;
+
+  const count = (key: string) => status.index.find((s) => s.key === key)?.items;
 
   return (
     <div className={styles.container}>
@@ -249,28 +271,28 @@ export default function StatusPage() {
             paperless: status.paperless,
             goodreads: status.goodreads,
             goodreadsUsers: status.goodreadsUsers,
+            storage: status.storage,
+            models: status.config,
           }}
         />
 
-        <StatisticsCard
-          totalFiles={status.totalFiles}
-          totalChunks={status.totalChunks}
-          uploadedFiles={status.uploadedFiles}
-          syncedFiles={status.syncedFiles}
-          paperlessDocuments={status.paperlessDocuments}
-          goodreadsBooks={status.goodreadsBooks}
-          goodreadsUsers={status.goodreadsUserCount}
-          averageChunksPerFile={status.averageChunksPerFile}
+        <StatisticsCard index={status.index} totalChunks={status.totalChunks} />
+
+        <AttentionCard
+          queue={status.queue}
+          failedFiles={status.failedFiles}
+          isAdmin={isAdmin}
+          onRetryFiles={handleRetryFiles}
+          retrying={isReindexing === "failed"}
         />
 
         {isAdmin && (
           <>
             <ScanCard
-              uploadedFiles={status.uploadedFiles}
-              syncedFiles={status.syncedFiles}
-              paperlessDocuments={status.paperlessDocuments}
+              files={count("files")}
+              paperlessDocuments={count("paperless")}
               paperlessEnabled={status.paperlessEnabled}
-              goodreadsBooks={status.goodreadsBooks}
+              goodreadsBooks={count("goodreads")}
               isScanning={isScanning}
               onScanSource={handleScanSource}
               onScanAll={handleScanAll}
@@ -278,9 +300,12 @@ export default function StatusPage() {
             />
 
             <ReindexCard
-              paperlessDocuments={status.paperlessDocuments}
-              goodreadsBooks={status.goodreadsBooks}
-              calendarEvents={status.calendarEvents}
+              documents={count("document")}
+              files={count("files")}
+              paperlessDocuments={count("paperless")}
+              paperlessEnabled={status.paperlessEnabled}
+              goodreadsBooks={count("goodreads")}
+              calendarEvents={count("google-calendar")}
               isReindexing={isReindexing}
               onReindexSource={handleReindexSource}
             />
