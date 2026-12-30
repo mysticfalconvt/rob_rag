@@ -490,6 +490,66 @@
   overflow-y: auto;
 }
 
+/* Full screen / Open, pushed to the right end of the viewer tabs */
+.viewerActions {
+  margin-left: auto;
+  display: flex;
+  gap: 0.25rem;
+}
+
+.viewerActions a {
+  text-decoration: none;
+}
+
+@media (max-width: 600px) {
+  .viewerActionLabel {
+    display: none;
+  }
+}
+
+/* Full-window viewer (also used inside browser fullscreen) */
+.viewerFullScreen {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  border: none;
+  border-radius: 0;
+  max-height: none;
+  height: 100dvh;
+  background: var(--doc-surface-2, #222);
+  overflow: auto;
+}
+
+.viewerFullScreen iframe {
+  height: 100%;
+}
+
+.viewerFullScreen img {
+  max-width: 100%;
+  width: auto;
+  margin: 0 auto;
+}
+
+.viewerFullScreen.pageImages img {
+  width: 100%;
+  max-width: 1000px;
+}
+
+.fullScreenClose {
+  position: fixed;
+  top: 0.75rem;
+  right: 0.75rem;
+  z-index: 1001;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 50%;
+  border: none;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font-size: 1.1rem;
+  cursor: pointer;
+}
+
 .panel {
   border: 1px solid var(--doc-border);
   border-radius: 8px;
