@@ -27,6 +27,10 @@ export class SourceCollector {
         chunk: r.content,
         score: r.score,
         source: r.metadata.source || "synced",
+        pageNumber:
+          typeof r.metadata.pageNumber === "number"
+            ? r.metadata.pageNumber
+            : null,
       });
     }
   }

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import ExportLibrarySection from "@/components/documents/ExportLibrarySection";
 import {
   fetchJson,
   type LibraryDocument,
@@ -1246,6 +1247,7 @@ export default function ManageDocumentsPage() {
       )}
       {isAdmin && <PaperlessSection />}
       {isAdmin && <LegacySection />}
+      {isAdmin && <ExportLibrarySection />}
       <TagCleanupSection />
       <DuplicatesSection />
       <JobsSection />

@@ -1,0 +1,21 @@
+.mark {
+  background: var(--doc-warn-soft, #fef3c7);
+  color: inherit;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px var(--doc-warn, #92400e);
+}
+
+.focused > summary {
+  color: var(--doc-accent, #3b82f6);
+  font-weight: 600;
+}
+
+.note {
+  font-size: 0.8rem;
+  margin-bottom: 0.5rem;
+}
+
+.pageFocused {
+  outline: 3px solid var(--doc-accent, #3b82f6);
+  outline-offset: -3px;
+}

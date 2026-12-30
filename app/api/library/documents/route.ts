@@ -7,6 +7,7 @@ import {
   jsonError,
   serializeDocument,
 } from "@/lib/documents/api";
+import { collectionWhere } from "@/lib/documents/collectionStore";
 import { readCapturedAt } from "@/lib/documents/extract";
 import { detectFileType } from "@/lib/documents/fileTypes";
 import { ingestDocument, UnsupportedFileError } from "@/lib/documents/ingest";
@@ -18,7 +19,8 @@ const MAX_FILE_BYTES = 100 * 1024 * 1024;
 /**
  * GET /api/library/documents
  * Query: q, type, correspondent, person, tag (ids), from, to (YYYY-MM-DD),
- * status, review=1, sort=date|imported|title, order=asc|desc, page, limit
+ * status, review=1, sort=date|imported|title, order=asc|desc, page, limit,
+ * collection (id of a smart collection; combined with the other filters)
  */
 export async function GET(req: NextRequest) {
   const auth = await authOrResponse(req);
@@ -63,6 +65,12 @@ export async function GET(req: NextRequest) {
   }
   if (p.get("status")) where.status = p.get("status") as string;
   if (p.get("review") === "1") where.needsReview = true;
+  const collectionId = p.get("collection");
+  if (collectionId) {
+    const collection = await collectionWhere(collectionId);
+    if (!collection) return jsonError("Collection not found", 404);
+    and.push(collection.where);
+  }
   if (and.length) where.AND = and;
 
   const order = p.get("order") === "asc" ? "asc" : "desc";

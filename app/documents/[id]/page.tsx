@@ -3,6 +3,9 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import PageTextView, {
+  pageAnchorId,
+} from "@/components/documents/PageTextView";
 import {
   type DocumentDetail,
   fetchJson,
@@ -60,6 +63,19 @@ export default function DocumentDetailPage() {
     "original",
   );
   const [showAllTags, setShowAllTags] = useState(false);
+  // Citation deep links: ?page=N (scroll to a page) and ?q= (highlight text)
+  const [focus, setFocus] = useState<{
+    page: number | null;
+    q: string | null;
+  }>({ page: null, q: null });
+  useEffect(() => {
+    const p = new URLSearchParams(window.location.search);
+    const page = Number(p.get("page"));
+    setFocus({
+      page: Number.isInteger(page) && page > 0 ? page : null,
+      q: p.get("q")?.trim() || null,
+    });
+  }, []);
 
   const load = useCallback(
     async (resetForm = false) => {
@@ -112,6 +128,20 @@ export default function DocumentDetailPage() {
       setViewMode("text");
     }
   }, [doc]);
+
+  // A citation link opens the Text view (to highlight the passage), or the
+  // page images when only a page was given
+  const hasDoc = Boolean(doc);
+  const hasImages = Boolean(doc?.pages.some((p) => p.imageUrl));
+  useEffect(() => {
+    if (!hasDoc || (!focus.page && !focus.q)) return;
+    setViewMode(!focus.q && hasImages ? "pages" : "text");
+  }, [hasDoc, hasImages, focus]);
+  useEffect(() => {
+    if (viewMode !== "pages" || !focus.page) return;
+    const el = document.getElementById(pageAnchorId(focus.page));
+    el?.scrollIntoView({ block: "start" });
+  }, [viewMode, focus.page]);
 
   const dirty = useMemo(() => {
     if (!doc || !form) return false;
@@ -490,6 +520,7 @@ export default function DocumentDetailPage() {
                   // biome-ignore lint/performance/noImgElement: authenticated API image
                   <img
                     key={p.pageNumber}
+                    id={pageAnchorId(p.pageNumber)}
                     src={p.imageUrl!}
                     alt={`Page ${p.pageNumber}`}
                     loading="lazy"
@@ -498,20 +529,11 @@ export default function DocumentDetailPage() {
             </div>
           )}
           {viewMode === "text" && (
-            <div>
-              {doc.pages.length === 0 && (
-                <div className={styles.empty}>No text extracted yet.</div>
-              )}
-              {doc.pages.map((p) => (
-                <details key={p.pageNumber} open={doc.pages.length <= 3}>
-                  <summary className={styles.muted}>
-                    Page {p.pageNumber}
-                    {p.ocrMethod ? ` · ${p.ocrMethod}` : ""}
-                  </summary>
-                  <pre className={styles.pageText}>{p.text || "(no text)"}</pre>
-                </details>
-              ))}
-            </div>
+            <PageTextView
+              pages={doc.pages}
+              focusPage={focus.page}
+              query={focus.q}
+            />
           )}
         </div>
 
