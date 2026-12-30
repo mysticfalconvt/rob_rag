@@ -104,13 +104,16 @@ export const DEFAULT_DOCUMENT_TYPES: Array<{
   { name: "other", description: "Anything that fits none of the other types" },
 ];
 
+let defaultTypesEnsured = false;
+
+/** Create any missing default types (once per process). */
 export async function ensureDefaultDocumentTypes(): Promise<void> {
-  const count = await prisma.documentType.count();
-  if (count > 0) return;
+  if (defaultTypesEnsured) return;
   await prisma.documentType.createMany({
     data: DEFAULT_DOCUMENT_TYPES,
     skipDuplicates: true,
   });
+  defaultTypesEnsured = true;
 }
 
 export interface Vocabulary {
@@ -221,4 +224,39 @@ export function matchPerson(
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Tags that only repeat something already captured as a field (type, sender,
+ * person) or that are junk. These are never offered to or accepted from the
+ * tagger, which keeps the tag list small and meaningful.
+ */
+export function isRedundantTag(
+  name: string,
+  vocab: Pick<Vocabulary, "types" | "correspondents" | "people">,
+): boolean {
+  const raw = name.trim().toLowerCase();
+  if (raw.length < 2 || /[<>|{}[\]\\]/.test(raw)) return true;
+  if (/^(19|20)\d\d$/.test(raw)) return true;
+  for (const t of vocab.types) {
+    const type = t.name.toLowerCase();
+    if (raw === type || raw.endsWith(` ${type}`) || raw === `${type}s`) {
+      return true;
+    }
+  }
+  const norm = normalizeName(raw);
+  if (!norm) return true;
+  for (const c of vocab.correspondents) {
+    if ([c.name, ...c.aliases].some((n) => normalizeName(n) === norm)) {
+      return true;
+    }
+  }
+  const tokens = norm.split(" ");
+  for (const p of vocab.people) {
+    const names = [p.name, ...p.aliases].map(normalizeName).filter(Boolean);
+    if (names.includes(norm)) return true;
+    const first = normalizeName(p.name).split(" ")[0];
+    if (first && tokens[0] === first && tokens.length <= 3) return true;
+  }
+  return false;
 }

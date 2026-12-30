@@ -2,7 +2,8 @@ import exifReader from "exif-reader";
 import mammoth from "mammoth";
 import sharp from "sharp";
 import type { DocumentKind } from "./fileTypes";
-import { chatCompletion, imagePart } from "./llm";
+import { imagePart, streamCompletion } from "./llm";
+import { cleanOcrText, findRepetitionStart } from "./repetition";
 
 /**
  * Turn an original file into pages of text plus page images.
@@ -94,28 +95,67 @@ Rules:
 - Copy names, numbers, dates, amounts and addresses exactly, including punctuation.
 - Handwriting: transcribe it; mark unreadable parts as [illegible].
 - Briefly describe logos, stamps, signatures or photos in [brackets], e.g. [signature], [logo: Chase].
+- Never repeat a line or emit empty table rows; stop when the page content ends.
 - If the page is blank, output [blank page].`;
 
+const stripFences = (text: string) =>
+  text
+    .replace(/^```(?:markdown|md)?\s*/i, "")
+    .replace(/```\s*$/, "")
+    .trim();
+
+/**
+ * OCR one page image with the vision model. Output is streamed and watched
+ * for repetition loops (a known failure mode that otherwise burns minutes on
+ * a page until max_tokens); a looping attempt is cut off and retried once
+ * with a repetition penalty, keeping whichever transcription is better.
+ */
 export async function ocrPageImage(
   jpeg: Buffer,
   visionModel: string,
 ): Promise<string> {
-  const text = await chatCompletion({
-    model: visionModel,
-    messages: [
-      {
-        role: "user",
-        content: [{ type: "text", text: OCR_PROMPT }, imagePart(jpeg)],
-      },
-    ],
-    maxTokens: 6000,
-    temperature: 0,
-    timeoutMs: 240_000,
-  });
-  return text
-    .replace(/^```(?:markdown|md)?\s*/i, "")
-    .replace(/```\s*$/, "")
-    .trim();
+  const messages = [
+    {
+      role: "user" as const,
+      content: [{ type: "text" as const, text: OCR_PROMPT }, imagePart(jpeg)],
+    },
+  ];
+  const attempt = (retry: boolean) =>
+    streamCompletion({
+      model: visionModel,
+      messages,
+      maxTokens: 6000,
+      temperature: retry ? 0.2 : 0,
+      frequencyPenalty: retry ? 0.4 : undefined,
+      repeatPenalty: retry ? 1.15 : undefined,
+      timeoutMs: 240_000,
+      shouldStop: (text) => findRepetitionStart(text) >= 0,
+    });
+
+  let first: Awaited<ReturnType<typeof attempt>>;
+  try {
+    first = await attempt(false);
+  } catch {
+    // Transient API failure: one plain retry before giving up
+    await new Promise((r) => setTimeout(r, 3000));
+    first = await attempt(false);
+  }
+  const firstText = cleanOcrText(stripFences(first.text));
+  if (first.finish === "stop") return firstText;
+
+  console.warn(
+    `[OCR] Page output ended with "${first.finish}" after ${first.text.length} chars; retrying with repetition penalty`,
+  );
+  try {
+    const second = await attempt(true);
+    const secondText = cleanOcrText(stripFences(second.text));
+    if (second.finish === "stop" || secondText.length > firstText.length) {
+      return secondText;
+    }
+  } catch (error) {
+    console.warn("[OCR] Retry failed:", error);
+  }
+  return firstText;
 }
 
 async function mapLimit<T, R>(

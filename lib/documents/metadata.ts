@@ -9,6 +9,7 @@ import {
   parseJsonObject,
 } from "./llm";
 import {
+  isRedundantTag,
   loadVocabulary,
   matchCorrespondent,
   matchPerson,
@@ -102,7 +103,9 @@ export function buildExtractionPrompt(
     hints?: Record<string, string | null | undefined> | null;
   },
 ): string {
-  const approvedTags = vocab.tags.filter((t) => t.status === "approved");
+  const approvedTags = vocab.tags.filter(
+    (t) => t.status === "approved" && !isRedundantTag(t.name, vocab),
+  );
   const types = vocab.types.map(
     (t) => `${t.name}${t.description ? `: ${t.description}` : ""}`,
   );
@@ -259,23 +262,16 @@ async function resolveNewTag(
     .replace(/[^a-z0-9 -]+/g, "")
     .trim();
   if (!clean || clean.length > 40) return null;
-  const exact = vocab.tags.find((t) => t.name.toLowerCase() === clean);
-  if (exact) return exact.id;
   // A "tag" that is really a type, sender or person is not a tag
-  const n = normalizeName(clean);
-  if (
-    vocab.types.some((t) => normalizeName(t.name) === n) ||
-    vocab.people.some((p) => normalizeName(p.name) === n) ||
-    vocab.correspondents.some((c) => normalizeName(c.name) === n) ||
-    /^\d{4}$/.test(clean)
-  ) {
-    return null;
-  }
-  if (vocab.tags.length > 0) {
+  if (isRedundantTag(clean, vocab)) return null;
+  const candidates = vocab.tags.filter((t) => !isRedundantTag(t.name, vocab));
+  const exact = candidates.find((t) => t.name.toLowerCase() === clean);
+  if (exact) return exact.id;
+  if (candidates.length > 0) {
     try {
       const [proposed, ...existing] = await embedTexts([
         clean,
-        ...vocab.tags.map((t) => t.name),
+        ...candidates.map((t) => t.name),
       ]);
       let best = -1;
       let bestIdx = -1;
@@ -286,7 +282,7 @@ async function resolveNewTag(
           bestIdx = i;
         }
       });
-      if (best >= TAG_SIMILARITY_THRESHOLD) return vocab.tags[bestIdx].id;
+      if (best >= TAG_SIMILARITY_THRESHOLD) return candidates[bestIdx].id;
     } catch (error) {
       console.warn("[Documents] Tag similarity check failed:", error);
     }
@@ -403,7 +399,7 @@ export async function applyExtraction(
   // Tags: existing approved tags only, plus at most one resolved proposal
   const approved = new Map(
     vocab.tags
-      .filter((t) => t.status === "approved")
+      .filter((t) => t.status === "approved" && !isRedundantTag(t.name, vocab))
       .map((t) => [t.name.toLowerCase(), t.id]),
   );
   const tagIds = new Set<string>();

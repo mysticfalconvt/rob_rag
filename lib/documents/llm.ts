@@ -90,6 +90,111 @@ export async function chatCompletion(
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
 }
 
+export interface StreamOptions {
+  model: string;
+  messages: ChatMessage[];
+  maxTokens?: number;
+  temperature?: number;
+  /** OpenAI-style penalty; LM Studio also honours repeat_penalty. */
+  frequencyPenalty?: number;
+  repeatPenalty?: number;
+  timeoutMs?: number;
+  /**
+   * Called with the accumulated text as it streams in. Return true to stop
+   * generation early (e.g. a repetition loop was detected).
+   */
+  shouldStop?: (text: string) => boolean;
+}
+
+export interface StreamResult {
+  text: string;
+  /** Why generation ended: stop, length, aborted (shouldStop) or timeout. */
+  finish: "stop" | "length" | "aborted" | "timeout";
+}
+
+/**
+ * Streaming chat completion. Lets callers watch the output and abort
+ * degenerate generations instead of waiting for max_tokens.
+ */
+export async function streamCompletion(
+  options: StreamOptions,
+): Promise<StreamResult> {
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(new Error("timeout")),
+    options.timeoutMs ?? 240_000,
+  );
+  let text = "";
+  let finish: StreamResult["finish"] = "stop";
+  try {
+    const body: Record<string, unknown> = {
+      model: options.model,
+      messages: options.messages,
+      max_tokens: options.maxTokens ?? 4096,
+      temperature: options.temperature ?? 0,
+      stream: true,
+    };
+    if (options.frequencyPenalty) {
+      body.frequency_penalty = options.frequencyPenalty;
+    }
+    if (options.repeatPenalty) body.repeat_penalty = options.repeatPenalty;
+    const res = await fetch(`${config.LM_STUDIO_API_URL}/chat/completions`, {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    if (!res.ok || !res.body) {
+      const detail = await res.text().catch(() => "");
+      throw new Error(`LLM API ${res.status}: ${detail.slice(0, 500)}`);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let lastCheck = 0;
+    outer: while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newline = buffer.indexOf("\n");
+      while (newline >= 0) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        newline = buffer.indexOf("\n");
+        if (!line.startsWith("data:")) continue;
+        const payload = line.slice(5).trim();
+        if (payload === "[DONE]") break outer;
+        try {
+          const chunk = JSON.parse(payload);
+          const choice = chunk.choices?.[0];
+          const delta = choice?.delta?.content;
+          if (typeof delta === "string") text += delta;
+          if (choice?.finish_reason === "length") finish = "length";
+        } catch {
+          // ignore keep-alives / partial lines
+        }
+      }
+      if (options.shouldStop && text.length - lastCheck >= 200) {
+        lastCheck = text.length;
+        if (options.shouldStop(text)) {
+          finish = "aborted";
+          controller.abort(new Error("aborted"));
+          break;
+        }
+      }
+    }
+  } catch (error) {
+    if (finish === "aborted") return { text, finish };
+    if (controller.signal.aborted) {
+      return { text, finish: "timeout" };
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+  return { text, finish };
+}
+
 /** Parse a JSON object from a model reply, tolerating code fences or prose. */
 export function parseJsonObject(text: string): unknown {
   const trimmed = text.trim();

@@ -76,19 +76,22 @@ export async function enqueueJob(
 async function claimJob(workerId: string): Promise<Job | null> {
   const types = [...handlers.keys()];
   if (types.length === 0) return null;
+  // Timestamps come from JS so they match how Prisma stores them (UTC)
+  const now = new Date();
+  const staleBefore = new Date(now.getTime() - STALE_LOCK_MINUTES * 60_000);
   const rows = await prisma.$queryRaw<Job[]>`
     UPDATE "Job" SET
       status = 'running',
-      "lockedAt" = now(),
+      "lockedAt" = ${now},
       "lockedBy" = ${workerId},
       attempts = attempts + 1,
-      "updatedAt" = now()
+      "updatedAt" = ${now}
     WHERE id = (
       SELECT id FROM "Job"
       WHERE type = ANY(${types})
         AND (
-          (status = 'queued' AND "runAfter" <= now())
-          OR (status = 'running' AND "lockedAt" < now() - make_interval(mins => ${STALE_LOCK_MINUTES}))
+          (status = 'queued' AND "runAfter" <= ${now})
+          OR (status = 'running' AND "lockedAt" < ${staleBefore})
         )
       ORDER BY "runAfter" ASC, "createdAt" ASC
       LIMIT 1
