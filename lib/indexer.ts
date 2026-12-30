@@ -166,19 +166,22 @@ export async function deleteFileIndex(filePath: string) {
  * are no longer found by the scanner (deleted or now excluded).
  * Returns the number of records cleaned up.
  */
-export async function cleanupStaleFileIndexes(currentFiles?: string[]): Promise<number> {
+export async function cleanupStaleFileIndexes(
+  currentFiles?: string[],
+): Promise<number> {
   // If no file list provided, scan fresh
-  const allFiles = currentFiles || await getAllFiles(config.DOCUMENTS_FOLDER_PATH);
+  const allFiles =
+    currentFiles || (await getAllFiles(config.DOCUMENTS_FOLDER_PATH));
   const allFilesSet = new Set(allFiles);
 
   // Build patterns for system-excluded directories to catch any source
   const { SYSTEM_EXCLUDED_DIRS } = await import("./files");
-  const excludedPathSegments = SYSTEM_EXCLUDED_DIRS.map(d => `/${d}/`);
+  const excludedPathSegments = SYSTEM_EXCLUDED_DIRS.map((d) => `/${d}/`);
 
   // Find all disk-backed indexed files (real filesystem paths, not virtual like paperless:// or uploaded://)
   const dbFiles = await prisma.indexedFile.findMany({
     where: {
-      filePath: { startsWith: "/" },  // Only real filesystem paths
+      filePath: { startsWith: "/" }, // Only real filesystem paths
     },
     select: { filePath: true, source: true },
   });
@@ -186,7 +189,9 @@ export async function cleanupStaleFileIndexes(currentFiles?: string[]): Promise<
   let deleted = 0;
   for (const dbFile of dbFiles) {
     // Remove if file is inside a system-excluded directory (regardless of source)
-    const inExcludedDir = excludedPathSegments.some(seg => dbFile.filePath.includes(seg));
+    const inExcludedDir = excludedPathSegments.some((seg) =>
+      dbFile.filePath.includes(seg),
+    );
 
     // Remove if file is no longer found by the scanner
     const notInScan = !allFilesSet.has(dbFile.filePath);
@@ -195,7 +200,9 @@ export async function cleanupStaleFileIndexes(currentFiles?: string[]): Promise<
       try {
         await deleteFileIndex(dbFile.filePath);
         deleted++;
-        console.log(`Cleaned up stale index: ${dbFile.filePath} (source: ${dbFile.source}, reason: ${inExcludedDir ? "excluded dir" : "not in scan"})`);
+        console.log(
+          `Cleaned up stale index: ${dbFile.filePath} (source: ${dbFile.source}, reason: ${inExcludedDir ? "excluded dir" : "not in scan"})`,
+        );
       } catch (error) {
         console.error(
           `Failed to delete stale index for ${dbFile.filePath}:`,
@@ -430,10 +437,22 @@ export async function scanPaperlessDocuments() {
     const documents = await client.getAllDocuments();
     console.log(`Found ${documents.length} documents in Paperless-ngx`);
 
+    // Documents already imported into the library are owned by it now
+    const imported = new Set(
+      (
+        await prisma.document.findMany({
+          where: { sourceRef: { startsWith: "paperless:" } },
+          select: { sourceRef: true },
+        })
+      ).map((d) => Number(d.sourceRef?.slice("paperless:".length))),
+    );
+
     // Index each document
     let indexedCount = 0;
     for (const doc of documents) {
       try {
+        if (imported.has(doc.id)) continue;
+
         // Check if this document is using custom OCR
         const filePath = `paperless://${doc.id}`;
         const existingFile = await prisma.indexedFile.findUnique({
@@ -441,7 +460,10 @@ export async function scanPaperlessDocuments() {
         });
 
         // Skip if using custom OCR (will be indexed separately)
-        if (existingFile?.useCustomOcr && existingFile?.sourceOverride === "custom_ocr") {
+        if (
+          existingFile?.useCustomOcr &&
+          existingFile?.sourceOverride === "custom_ocr"
+        ) {
           console.log(`Skipping ${doc.id} - using custom OCR`);
           continue;
         }
@@ -530,7 +552,9 @@ export async function indexCustomOcrDocument(
     });
 
     // Create splitter for content chunks
-    const { RecursiveCharacterTextSplitter } = await import("@langchain/textsplitters");
+    const { RecursiveCharacterTextSplitter } = await import(
+      "@langchain/textsplitters"
+    );
     const splitter = new RecursiveCharacterTextSplitter({
       chunkSize: 800,
       chunkOverlap: 200,
@@ -553,7 +577,8 @@ export async function indexCustomOcrDocument(
     }
 
     // Get the document title from the file record
-    const documentTitle = fileRecordWithTags?.paperlessTitle || `Document ${paperlessId}`;
+    const documentTitle =
+      fileRecordWithTags?.paperlessTitle || `Document ${paperlessId}`;
 
     // Calculate total chunks (1 summary + N content)
     const totalChunks = contentChunks.length + 1;
@@ -594,7 +619,9 @@ export async function indexCustomOcrDocument(
         continue;
       }
       if (chunk.pageContent.length > 100000) {
-        console.warn(`Skipping oversized chunk for custom OCR doc ${paperlessId}`);
+        console.warn(
+          `Skipping oversized chunk for custom OCR doc ${paperlessId}`,
+        );
         continue;
       }
 
@@ -623,7 +650,9 @@ export async function indexCustomOcrDocument(
       chunksCreated++;
     }
 
-    console.log(`Created ${chunksCreated} chunks (1 summary + ${contentChunks.length} content) in PostgreSQL`);
+    console.log(
+      `Created ${chunksCreated} chunks (1 summary + ${contentChunks.length} content) in PostgreSQL`,
+    );
 
     // Update IndexedFile
     await prisma.indexedFile.update({

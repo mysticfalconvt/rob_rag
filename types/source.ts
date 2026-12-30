@@ -11,7 +11,9 @@ export interface Source {
 /** Human-readable display names and icons for source types */
 const SOURCE_DISPLAY: Record<string, { label: string; icon: string }> = {
   goodreads: { label: "Goodreads", icon: "📚" },
+  document: { label: "Documents", icon: "📄" },
   paperless: { label: "Paperless", icon: "🗂️" },
+  custom_ocr: { label: "Documents (OCR)", icon: "📄" },
   "google-calendar": { label: "Calendar", icon: "📅" },
   uploaded: { label: "Uploaded", icon: "📤" },
   synced: { label: "Synced Files", icon: "🔄" },

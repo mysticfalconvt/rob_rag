@@ -34,7 +34,9 @@ export interface CapabilityGroup {
 
 /** Every RAG document source id currently indexed into the vector store. */
 export const ALL_RAG_SOURCES = [
+  "document",
   "paperless",
+  "custom_ocr",
   "goodreads",
   "google-calendar",
   "uploaded",
@@ -51,12 +53,14 @@ export const CAPABILITY_GROUPS: CapabilityGroup[] = [
     tools: ["search_knowledge_base"],
   },
   {
+    // Key kept as "paperless" so existing per-user policies keep working
     key: "paperless",
-    label: "Paperless documents",
+    label: "Documents (library and Paperless)",
     description:
-      "Scanned/archived documents (bills, records, statements). Also removes Paperless content from knowledge-base search.",
+      "Scanned/archived documents (bills, records, statements). Also removes document content from knowledge-base search.",
+    tools: ["search_documents", "get_document"],
     prefixes: ["search_paperless_"],
-    ragSources: ["paperless"],
+    ragSources: ["document", "paperless", "custom_ocr"],
   },
   {
     key: "email",

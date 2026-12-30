@@ -103,7 +103,11 @@ export default function SourceCitation({ sources }: SourceCitationProps) {
                 </a>
               ) : (
                 <Link
-                  href={`/files/${encodeURIComponent(source.filePath)}?chunk=${encodeURIComponent(source.chunk)}`}
+                  href={
+                    source.filePath.startsWith("document://")
+                      ? `/documents/${source.filePath.slice("document://".length)}`
+                      : `/files/${encodeURIComponent(source.filePath)}?chunk=${encodeURIComponent(source.chunk)}`
+                  }
                   className={styles.sourceLink}
                 >
                   {inner}

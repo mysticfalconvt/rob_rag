@@ -25,9 +25,11 @@ FROM node:22-alpine AS runner
 
 WORKDIR /app
 
-# Install OpenSSL and other required dependencies for Prisma
-# Also install GraphicsMagick and Ghostscript for pdf2pic OCR functionality
-RUN apk add --no-cache openssl libc6-compat graphicsmagick ghostscript
+# Install OpenSSL and other required dependencies for Prisma.
+# GraphicsMagick and Ghostscript serve the legacy pdf2pic OCR path; the document
+# library renders PDFs with pdfjs + @napi-rs/canvas, which needs fonts for PDFs
+# that do not embed theirs.
+RUN apk add --no-cache openssl libc6-compat graphicsmagick ghostscript fontconfig ttf-liberation
 
 # pnpm via corepack, pinned by package.json (packageManager)
 RUN corepack enable

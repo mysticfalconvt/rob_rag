@@ -138,6 +138,8 @@ function ChatPageContent() {
       activeSources.push("paperless");
       activeSources.push("custom_ocr"); // Include custom OCR documents with paperless
     }
+    // The document library holds uploads and imported Paperless documents
+    if (usePaperless || useUploaded) activeSources.push("document");
 
     // Add enabled Goodreads users with format "goodreads:userId"
     const enabledGoodreadsUsers = goodreadsUsers.filter((u) => u.enabled);
@@ -145,10 +147,11 @@ function ChatPageContent() {
       activeSources.push(`goodreads:${u.id}`);
     });
 
-    const totalPossibleSources = 3 + goodreadsUsers.length; // uploaded, synced, paperless + all goodreads users
     if (
-      activeSources.length === totalPossibleSources + 1 && // +1 for custom_ocr added with paperless
-      totalPossibleSources > 0
+      useUploaded &&
+      useSynced &&
+      usePaperless &&
+      enabledGoodreadsUsers.length === goodreadsUsers.length
     )
       return "all";
     if (activeSources.length === 0) return "none";

@@ -150,3 +150,47 @@ matching and in chat prompts, alongside or replacing the free-text `userBio`.
 
 Not now: a custom in-browser camera with edge detection, a separate worker
 container, an external search engine.
+
+## Status (end of 2026-12-30)
+
+Built on branch `documents-library`:
+
+- **Phases 0–3 done**, plus most of 4. Data model, RustFS storage, the durable job
+  queue, the OCR/tagging pipeline, the library API, legacy migration, the
+  Paperless importer, the `search_documents` / `get_document` chat tools, and the
+  UI: `/documents` (upload, camera, review queue), `/documents/[id]` (viewer and
+  editor) and `/documents/manage` (people, settings, imports, queue, correspondents,
+  tag clean-up). Also an installable PWA manifest.
+- **Files page** is now "Notes & Indexed Files". Goodreads and calendar entries are
+  hidden from the list (the API filters them unless `?all=1`). Their `IndexedFile`
+  rows are **not deleted yet**. Do that once nothing reads them.
+- **Tag hygiene.** Tags that repeat a type, sender or person, plus junk tokens, are
+  never offered to or accepted from the tagger. `/api/library/tag-suggestions`
+  plus the Manage panel cover approve, merge and delete. This is on demand, not a
+  weekly job.
+- **Interactive jobs** (uploads, re-tag, edits) go ahead of bulk imports. Jobs left
+  running by a restart are requeued at startup.
+
+### OCR resolution benchmark results
+
+`scripts/ocr-benchmark.mts` was run on 6 real docs × 4 sizes with gemma-4-26b-a4b:
+
+- Time per page barely changes with size (about 5–12 s; a dense W-2 takes 28–50 s).
+  The model resizes internally.
+- Text was 90–97 % similar across sizes for normal docs. No size was clearly best.
+- The real problem was **repetition loops** (empty table rows or `|||`) until
+  max_tokens: about 104 s and ~10 k chars of garbage. They hit 5 of 24 runs, at
+  every size. Fix: OCR output is streamed, a loop detector aborts early, and one
+  retry runs with a repetition penalty. On the worst page this took 104 s down to
+  13 s with complete text.
+- The default stays at **2000 px** (configurable in Manage).
+
+### Not done yet
+
+- Delete the Goodreads/calendar pseudo `IndexedFile` rows, and add a Books page.
+- Remove the old Paperless indexing, OCR and upload code once the import is done.
+- "Chat about this document" from the detail page.
+- Android share target. It needs a service worker, because a share POST may not
+  carry the SameSite=Lax session cookie.
+- Postgres full-text search alongside pgvector.
+- Learning from corrections, email ingest, export, near-duplicate detection.

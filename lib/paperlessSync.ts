@@ -1,6 +1,6 @@
-import prisma from "./prisma";
-import { getPaperlessClient } from "./paperless";
 import { indexPaperlessDocument } from "./indexer";
+import { getPaperlessClient } from "./paperless";
+import prisma from "./prisma";
 import { startOcrJob } from "./visionOcr";
 
 interface SyncFilters {
@@ -24,7 +24,7 @@ export async function syncPaperlessDocuments(
   filters?: SyncFilters,
   autoOcr: boolean = false,
   visionModel?: string,
-  forceReindex: boolean = false
+  forceReindex: boolean = false,
 ): Promise<PaperlessSyncResult> {
   const result: PaperlessSyncResult = {
     newDocuments: 0,
@@ -45,15 +45,17 @@ export async function syncPaperlessDocuments(
 
     // Fetch all documents from Paperless
     const allDocuments = await client.getAllDocuments();
-    console.log(`[PaperlessSync] Found ${allDocuments.length} total documents in Paperless`);
+    console.log(
+      `[PaperlessSync] Found ${allDocuments.length} total documents in Paperless`,
+    );
 
     // Apply filters
     let filteredDocuments = allDocuments;
 
     // Filter by tags
     if (filters?.tags && filters.tags.length > 0) {
-      const tagNames = filters.tags.map(t => t.toLowerCase());
-      filteredDocuments = filteredDocuments.filter(doc => {
+      const tagNames = filters.tags.map((t) => t.toLowerCase());
+      filteredDocuments = filteredDocuments.filter((doc) => {
         // We need to fetch tag names for each document
         // For performance, we'll do this in the main loop
         return true; // Placeholder, will filter in the loop
@@ -63,7 +65,7 @@ export async function syncPaperlessDocuments(
     // Filter by date
     if (filters?.minDate) {
       const minDate = new Date(filters.minDate);
-      filteredDocuments = filteredDocuments.filter(doc => {
+      filteredDocuments = filteredDocuments.filter((doc) => {
         const docDate = new Date(doc.created);
         return docDate >= minDate;
       });
@@ -71,13 +73,15 @@ export async function syncPaperlessDocuments(
 
     if (filters?.maxDate) {
       const maxDate = new Date(filters.maxDate);
-      filteredDocuments = filteredDocuments.filter(doc => {
+      filteredDocuments = filteredDocuments.filter((doc) => {
         const docDate = new Date(doc.created);
         return docDate <= maxDate;
       });
     }
 
-    console.log(`[PaperlessSync] After filtering: ${filteredDocuments.length} documents to process`);
+    console.log(
+      `[PaperlessSync] After filtering: ${filteredDocuments.length} documents to process`,
+    );
 
     // Process each document
     for (const doc of filteredDocuments) {
@@ -89,15 +93,25 @@ export async function syncPaperlessDocuments(
 
         // Apply tag filter if specified
         if (filters?.tags && filters.tags.length > 0) {
-          const hasMatchingTag = metadata.tags.some(tag =>
-            filters.tags!.some(filterTag =>
-              tag.toLowerCase() === filterTag.toLowerCase()
-            )
+          const hasMatchingTag = metadata.tags.some((tag) =>
+            filters.tags!.some(
+              (filterTag) => tag.toLowerCase() === filterTag.toLowerCase(),
+            ),
           );
           if (!hasMatchingTag) {
             result.skippedDocuments++;
             continue;
           }
+        }
+
+        // Imported into the document library: owned by it now
+        const imported = await prisma.document.findFirst({
+          where: { sourceRef: `paperless:${doc.id}` },
+          select: { id: true },
+        });
+        if (imported) {
+          result.skippedDocuments++;
+          continue;
         }
 
         // Check if document exists and needs updating
@@ -110,13 +124,16 @@ export async function syncPaperlessDocuments(
 
         // Determine if update is needed
         if (existingFile && !forceReindex) {
-          const hasBeenModified = existingFile.lastModified && modifiedDate > existingFile.lastModified;
+          const hasBeenModified =
+            existingFile.lastModified &&
+            modifiedDate > existingFile.lastModified;
           const shouldUseCustomOcr = autoOcr && visionModel;
 
           // Check if custom OCR has actually been completed successfully
-          const hasCompletedCustomOcr = existingFile.useCustomOcr &&
-                                         existingFile.customOcrStatus === "completed" &&
-                                         existingFile.sourceOverride === "custom_ocr";
+          const hasCompletedCustomOcr =
+            existingFile.useCustomOcr &&
+            existingFile.customOcrStatus === "completed" &&
+            existingFile.sourceOverride === "custom_ocr";
 
           // Skip only if:
           // 1. Document hasn't been modified, AND
@@ -137,7 +154,9 @@ export async function syncPaperlessDocuments(
 
           // If we get here, either doc was modified or custom OCR needs to be done/redone
           if (shouldUseCustomOcr && !hasCompletedCustomOcr) {
-            console.log(`[PaperlessSync] Document ${doc.id} needs custom OCR (status: ${existingFile.customOcrStatus || 'none'})`);
+            console.log(
+              `[PaperlessSync] Document ${doc.id} needs custom OCR (status: ${existingFile.customOcrStatus || "none"})`,
+            );
           }
         }
 
@@ -148,10 +167,14 @@ export async function syncPaperlessDocuments(
         await indexPaperlessDocument({ ...doc, content }, metadata);
 
         if (isNew) {
-          console.log(`[PaperlessSync] ✅ Imported new document: ${metadata.title} (${doc.id})`);
+          console.log(
+            `[PaperlessSync] ✅ Imported new document: ${metadata.title} (${doc.id})`,
+          );
           result.newDocuments++;
         } else {
-          console.log(`[PaperlessSync] ✅ Updated document: ${metadata.title} (${doc.id})`);
+          console.log(
+            `[PaperlessSync] ✅ Updated document: ${metadata.title} (${doc.id})`,
+          );
           result.updatedDocuments++;
         }
 
@@ -159,7 +182,9 @@ export async function syncPaperlessDocuments(
         if (autoOcr && visionModel) {
           try {
             const jobId = await startOcrJob(doc.id, visionModel);
-            console.log(`[PaperlessSync] Started OCR job ${jobId} for document ${doc.id}`);
+            console.log(
+              `[PaperlessSync] Started OCR job ${jobId} for document ${doc.id}`,
+            );
             result.ocrJobsStarted++;
           } catch (ocrError: any) {
             const errorMsg = `Failed to start OCR for document ${doc.id}: ${ocrError.message}`;
@@ -216,6 +241,8 @@ export async function getPaperlessSyncSettings() {
  * This function is kept for backward compatibility but always returns null.
  */
 export async function runScheduledSync(): Promise<PaperlessSyncResult | null> {
-  console.log("[PaperlessSync] runScheduledSync is deprecated - use unified sync instead");
+  console.log(
+    "[PaperlessSync] runScheduledSync is deprecated - use unified sync instead",
+  );
   return null;
 }

@@ -18,7 +18,13 @@ export async function GET(req: NextRequest) {
     // Limit max to prevent abuse
     const safeLimit = Math.min(limit, 500);
 
+    // Goodreads books and calendar events are indexed for chat but are not
+    // files; they have their own pages. Pass ?all=1 to include them.
+    const includeAll = searchParams.get("all") === "1";
     const files = await prisma.indexedFile.findMany({
+      where: includeAll
+        ? undefined
+        : { source: { notIn: ["goodreads", "google-calendar"] } },
       orderBy: { lastIndexed: "desc" },
       skip: offset,
       take: safeLimit,

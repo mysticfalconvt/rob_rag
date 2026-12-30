@@ -7,6 +7,7 @@ import {
 import type { DynamicStructuredTool } from "@langchain/core/tools";
 import { estimateMessageTokens, getChatModel, getFastChatModel } from "../ai";
 import { buildUserContext, updateConversationTopics } from "../contextBuilder";
+import { getHouseholdContext } from "../documents/household";
 import { manageContext } from "../contextWindow";
 import { LLMRequestTracker } from "../llmTracking";
 import prisma from "../prisma";
@@ -202,10 +203,12 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
   }
 
   // 5. System prompt (single canonical builder).
-  const userContextString = buildUserContext(
-    userProfile.userName,
-    userProfile.userBio,
-  );
+  const userContextString = [
+    buildUserContext(userProfile.userName, userProfile.userBio),
+    await getHouseholdContext(userId),
+  ]
+    .filter(Boolean)
+    .join("\n");
   const toolNames = tools.map((t) => t.name);
   const systemPrompt = buildSystemPrompt({
     basePrompt: prompts.noSourcesSystemPrompt,
