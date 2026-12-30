@@ -61,6 +61,8 @@ export interface RunAgentInput {
 
   /** Matrix room id — needed for reminder tools and conversation scoping. */
   matrixRoomId?: string;
+  /** Matrix sender (MXID) of the message, recorded on reminders they create. */
+  matrixSender?: string;
 
   /**
    * Capability-group keys this caller is allowed to use (see
@@ -106,13 +108,18 @@ export interface RunAgentResult {
   text: string;
   sources: AgentSource[];
   conversationId: string | null;
+  /** Memory/skill saves the agent proposed (web only); the user confirms. */
+  saveProposals: import("../assistant/tools").SaveProposal[];
 }
 
 /** Shape carried on RunnableConfig.configurable and consumed by tools. */
 export interface AgentToolConfigurable {
   matrixRoomId?: string;
+  matrixSender?: string;
+  channel: Channel;
   conversationHistory: { role: string; content: string }[];
   userId: string;
   originalQuery: string;
   sourceCollector: SourceCollector;
+  saveProposals: import("../assistant/tools").SaveProposal[];
 }

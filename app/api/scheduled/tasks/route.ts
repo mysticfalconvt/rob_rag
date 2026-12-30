@@ -142,6 +142,7 @@ export async function POST(req: NextRequest) {
         query: query || null,
         matrixRoomId,
         nextRun,
+        createdByUserId: session.user.id,
       },
     });
 
