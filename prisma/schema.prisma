@@ -569,6 +569,9 @@ model Document {
   fieldStatus      Json? // Per-field "suggested" | "confirmed", e.g. { title: "confirmed" }
   needsReview      Boolean   @default(true)
   uploadedById     String?
+  duplicateOfId    String? // Suspected near-duplicate of this document
+  duplicateScore   Float?
+  duplicateStatus  String? // suspected | dismissed
   processedAt      DateTime?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
@@ -576,6 +579,8 @@ model Document {
   documentType  DocumentType?           @relation(fields: [documentTypeId], references: [id], onDelete: SetNull)
   correspondent Correspondent?          @relation(fields: [correspondentId], references: [id], onDelete: SetNull)
   uploadedBy    AuthUser?               @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+  duplicateOf   Document?               @relation("DocumentDuplicates", fields: [duplicateOfId], references: [id], onDelete: SetNull)
+  duplicates    Document[]              @relation("DocumentDuplicates")
   pages         DocumentPage[]
   tags          DocumentTagAssignment[]
   people        DocumentPerson[]
@@ -588,6 +593,7 @@ model Document {
   @@index([correspondentId])
   @@index([needsReview])
   @@index([importedAt])
+  @@index([duplicateStatus])
 }
 
 model DocumentPage {

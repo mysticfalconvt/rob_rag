@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import styles from "@/app/documents/documents.module.css";
+import { takeSharedFiles } from "./sharedFiles";
 
 const ACCEPT =
   "application/pdf,image/jpeg,image/png,image/webp,image/tiff,.docx,.txt,.md";
@@ -30,6 +31,7 @@ export default function UploadPanel({
   const [results, setResults] = useState<UploadResult[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [staged, setStaged] = useState<StagedPhoto[]>([]);
+  const [notice, setNotice] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
 
@@ -66,6 +68,47 @@ export default function UploadPanel({
     },
     [onUploaded],
   );
+
+  // Files shared from another app (Android share sheet → service worker).
+  // Runs once; `upload` changes identity whenever the parent re-renders.
+  const sharedChecked = useRef(false);
+  useEffect(() => {
+    if (sharedChecked.current) return;
+    sharedChecked.current = true;
+    const params = new URLSearchParams(window.location.search);
+    const shared = params.get("shared");
+    if (shared === "retry") {
+      setNotice(
+        "The share didn't go through because the app was still setting up. Please share it again.",
+      );
+    } else if (shared === "error") {
+      setNotice("Couldn't read the shared files. Please try again.");
+    } else if (params.get("sharedText")) {
+      setNotice(
+        "Only files can be added here. Text and links can't be shared to documents.",
+      );
+    }
+    if (shared) {
+      params.delete("shared");
+      params.delete("sharedText");
+      const qs = params.toString();
+      window.history.replaceState(
+        null,
+        "",
+        `${window.location.pathname}${qs ? `?${qs}` : ""}`,
+      );
+    }
+    takeSharedFiles()
+      .then((files) => {
+        if (files.length) {
+          setNotice(
+            `Uploading ${files.length} shared file${files.length === 1 ? "" : "s"}…`,
+          );
+          return upload(files).then(() => setNotice(null));
+        }
+      })
+      .catch(() => setNotice("Couldn't read the shared files."));
+  }, [upload]);
 
   // Paste files/screenshots anywhere on the page
   useEffect(() => {
@@ -240,6 +283,7 @@ export default function UploadPanel({
         </>
       )}
 
+      {notice && <div className={styles.muted}>{notice}</div>}
       {error && <div className={styles.error}>{error}</div>}
 
       {results.length > 0 && (

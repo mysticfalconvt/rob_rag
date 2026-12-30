@@ -2,7 +2,11 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { fetchJson, type Vocabulary } from "@/components/documents/types";
+import {
+  fetchJson,
+  type LibraryDocument,
+  type Vocabulary,
+} from "@/components/documents/types";
 import { useAuth } from "@/hooks/useAuth";
 import styles from "../documents.module.css";
 
@@ -646,6 +650,118 @@ function LegacySection() {
   );
 }
 
+interface DuplicatesResponse {
+  pairs: {
+    score: number | null;
+    document: LibraryDocument;
+    original: LibraryDocument;
+  }[];
+  lastScan: LastRun | null;
+}
+
+function docLine(d: LibraryDocument) {
+  return [d.documentDate, d.correspondent?.name, d.source]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function DuplicatesSection() {
+  const [data, setData] = useState<DuplicatesResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    fetchJson<DuplicatesResponse>("/api/library/duplicates")
+      .then(setData)
+      .catch((e) => setError(e.message));
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const scanning =
+    data?.lastScan?.status === "running" || data?.lastScan?.status === "queued";
+  useEffect(() => {
+    if (!scanning) return;
+    const t = setInterval(load, 3000);
+    return () => clearInterval(t);
+  }, [scanning, load]);
+
+  const act = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed");
+    }
+  };
+  const dismiss = (id: string) =>
+    act(() =>
+      fetchJson(
+        `/api/library/documents/${id}`,
+        json({ notDuplicate: true }, "PATCH"),
+      ),
+    );
+  const remove = (d: LibraryDocument) => {
+    if (!window.confirm(`Delete "${d.title}" and its file permanently?`))
+      return;
+    act(() =>
+      fetchJson(`/api/library/documents/${d.id}`, { method: "DELETE" }),
+    );
+  };
+
+  return (
+    <div className={styles.panel}>
+      <h2>Possible duplicates{data ? ` (${data.pairs.length})` : ""}</h2>
+      {error && <div className={styles.error}>{error}</div>}
+      <p className={styles.muted}>
+        Different files of the same document, e.g. a page scanned twice or
+        imported from Paperless and uploaded again. New documents are checked as
+        they are processed; scan to check the whole library.
+      </p>
+      <RunStatus run={data?.lastScan ?? null} />
+      <button
+        type="button"
+        className={styles.button}
+        disabled={scanning}
+        onClick={() =>
+          act(() => fetchJson("/api/library/duplicates", { method: "POST" }))
+        }
+      >
+        <i className="fas fa-clone" /> Scan library
+      </button>
+      {data && data.pairs.length === 0 && (
+        <p className={styles.muted}>No suspected duplicates.</p>
+      )}
+      {data?.pairs.map(({ document: d, original: o }) => (
+        <div key={d.id} className={styles.banner}>
+          <span>
+            <Link href={`/documents/${d.id}`}>{d.title}</Link>{" "}
+            <span className={styles.muted}>({docLine(d)})</span>
+            <br />
+            looks like a copy of{" "}
+            <Link href={`/documents/${o.id}`}>{o.title}</Link>{" "}
+            <span className={styles.muted}>({docLine(o)})</span>
+          </span>
+          <button
+            type="button"
+            className={`${styles.button} ${styles.small}`}
+            onClick={() => dismiss(d.id)}
+          >
+            Not a duplicate
+          </button>
+          <button
+            type="button"
+            className={`${styles.buttonDanger} ${styles.small}`}
+            onClick={() => remove(d)}
+          >
+            Delete copy
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function JobsSection() {
   const [data, setData] = useState<JobsResponse | null>(null);
 
@@ -1131,6 +1247,7 @@ export default function ManageDocumentsPage() {
       {isAdmin && <PaperlessSection />}
       {isAdmin && <LegacySection />}
       <TagCleanupSection />
+      <DuplicatesSection />
       <JobsSection />
       {vocab && (
         <CorrespondentsSection

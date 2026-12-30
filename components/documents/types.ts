@@ -35,6 +35,8 @@ export interface LibraryDocument {
   customFields: Record<string, unknown> | null;
   fieldStatus: Record<string, "suggested" | "confirmed"> | null;
   needsReview: boolean;
+  duplicateOfId: string | null;
+  duplicateStatus: "suspected" | "dismissed" | null;
   ocrMethod: string | null;
   documentType: NamedRef | null;
   correspondent: NamedRef | null;
@@ -57,6 +59,10 @@ export interface DocumentDetail extends LibraryDocument {
   ocrModel: string | null;
   language: string | null;
   uploadedBy: NamedRef | null;
+  /** Set while this document is a suspected copy of another one */
+  duplicateOf: { id: string; title: string } | null;
+  /** Documents suspected to be copies of this one */
+  duplicates: { id: string; title: string }[];
   pages: DocumentPage[];
   job: {
     status: string;

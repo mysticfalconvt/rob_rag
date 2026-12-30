@@ -384,6 +384,15 @@ export async function runPaperlessImport(
               ? catalog.documentTypes.get(d.document_type)
               : null,
           tags: tagNames.length ? tagNames.join(", ") : null,
+          // e.g. a "Family Member" field naming who the document is for
+          ...Object.fromEntries(
+            Object.entries(custom)
+              .filter(([, v]) => typeof v !== "object" || Array.isArray(v))
+              .map(([k, v]) => [
+                `custom field "${k}"`,
+                Array.isArray(v) ? v.join(", ") : String(v),
+              ]),
+          ),
         },
       });
       if (duplicate) summary.duplicates++;

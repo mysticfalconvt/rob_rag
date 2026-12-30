@@ -36,6 +36,11 @@ export async function GET(req: NextRequest, { params }: Params) {
         },
       },
       uploadedBy: { select: { id: true, name: true } },
+      duplicateOf: { select: { id: true, title: true } },
+      duplicates: {
+        where: { duplicateStatus: "suspected" },
+        select: { id: true, title: true },
+      },
     },
   });
   if (!doc) return jsonError("Document not found", 404);
@@ -55,6 +60,8 @@ export async function GET(req: NextRequest, { params }: Params) {
     ocrModel: doc.ocrModel,
     language: doc.language,
     uploadedBy: doc.uploadedBy,
+    duplicateOf: doc.duplicateStatus === "suspected" ? doc.duplicateOf : null,
+    duplicates: doc.duplicates,
     pages: doc.pages.map((p) => ({
       pageNumber: p.pageNumber,
       text: p.text,
@@ -85,6 +92,8 @@ const patchSchema = z.object({
   summary: z.string().max(4000).nullable().optional(),
   notes: z.string().max(20000).nullable().optional(),
   customFields: z.record(z.string(), z.unknown()).nullable().optional(),
+  /** "Not a duplicate": stop flagging it against duplicateOf. */
+  notDuplicate: z.boolean().optional(),
   /** Mark the document as reviewed (accepts all remaining suggestions). */
   reviewed: z.boolean().optional(),
 });
@@ -187,6 +196,9 @@ export async function PATCH(req: NextRequest, { params }: Params) {
       }),
     );
     status.tags = "confirmed";
+  }
+  if (body.notDuplicate && doc.duplicateStatus === "suspected") {
+    data.duplicateStatus = "dismissed";
   }
   if (body.reviewed) {
     for (const key of Object.keys(status)) status[key] = "confirmed";

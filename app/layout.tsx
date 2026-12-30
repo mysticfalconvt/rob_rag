@@ -22,6 +22,7 @@ export const metadata: Metadata = {
 
 import Sidebar from "@/components/Sidebar";
 import AuthGuard from "@/components/AuthGuard";
+import ServiceWorkerRegister from "@/components/ServiceWorkerRegister";
 import { Providers } from "./providers";
 
 import styles from "./layout.module.css";
@@ -36,6 +37,7 @@ export default function RootLayout({
       <body className={`${geistSans.variable} ${geistMono.variable}`}>
         <Providers>
           <AuthGuard>{children}</AuthGuard>
+          <ServiceWorkerRegister />
         </Providers>
       </body>
     </html>
