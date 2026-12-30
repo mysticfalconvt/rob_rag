@@ -248,6 +248,22 @@ export async function runExtraction(input: {
   };
 }
 
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  $: "USD",
+  US$: "USD",
+  "€": "EUR",
+  "£": "GBP",
+  C$: "CAD",
+  CA$: "CAD",
+};
+
+/** "$" -> "USD"; ISO codes are upper-cased. */
+export function normalizeCurrency(value: string | null): string | null {
+  if (!value) return null;
+  const v = value.trim();
+  return CURRENCY_SYMBOLS[v] ?? v.toUpperCase();
+}
+
 type FieldStatus = Record<string, "suggested" | "confirmed">;
 
 /**
@@ -381,7 +397,10 @@ export async function applyExtraction(
       "expirationDate",
     ] as const) {
       if (extraction[key] !== null && extraction[key] !== "") {
-        custom[key] = extraction[key];
+        custom[key] =
+          key === "currency"
+            ? normalizeCurrency(extraction.currency)
+            : extraction[key];
       } else {
         delete custom[key];
       }

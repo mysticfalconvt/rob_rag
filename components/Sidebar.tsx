@@ -164,7 +164,7 @@ function SidebarContent({ appName }: SidebarContentProps) {
             onClick={closeMobileMenu}
           >
             <i className="fas fa-folder-open"></i>
-            <span>Files</span>
+            <span>Notes &amp; Files</span>
           </Link>
 
           <Link

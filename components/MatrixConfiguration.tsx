@@ -551,6 +551,8 @@ export default function MatrixConfiguration() {
               marginTop: "16px",
               padding: "12px",
               background: message.includes("✅") ? "#d4edda" : "#f8d7da",
+            // Light background in both themes, so always dark text
+            color: message.includes("✅") ? "#155724" : "#721c24",
               border: `1px solid ${message.includes("✅") ? "#c3e6cb" : "#f5c6cb"}`,
               borderRadius: "4px",
               whiteSpace: "pre-wrap",

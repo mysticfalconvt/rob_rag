@@ -138,6 +138,7 @@ export async function GET(req: NextRequest) {
       userRating: b.userRating,
       averageRating: b.averageRating,
       dateRead: b.dateRead,
+      dateReadInferred: b.dateReadInferred,
       dateAdded: b.dateAdded,
       readDates: parseDates(b.readDates),
       readCount: b.readCount,

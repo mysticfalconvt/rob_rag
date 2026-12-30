@@ -459,27 +459,6 @@ ${event.description ? `Description: ${event.description}` : ""}
         });
 
         const filePath = `calendar/${event.calendarId}/${event.eventId}`;
-        const now = new Date();
-
-        // Create or update IndexedFile entry for this event
-        await prisma.indexedFile.upsert({
-          where: { filePath },
-          update: {
-            chunkCount: 1,
-            lastIndexed: now,
-            status: "indexed",
-          },
-          create: {
-            filePath,
-            fileHash: event.id, // Use event ID as hash
-            chunkCount: 1,
-            lastIndexed: now,
-            lastModified: event.updatedAt || now,
-            status: "indexed",
-            source: "google-calendar",
-          },
-        });
-
         // Create chunk using insertChunk from pgvector
         // Wrap in try-catch to handle foreign key constraint errors gracefully
         try {

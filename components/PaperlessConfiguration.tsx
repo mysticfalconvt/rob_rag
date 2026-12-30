@@ -89,8 +89,14 @@ export default function PaperlessConfiguration({
             onChange={(e) => onEnabledChange(e.target.checked)}
             disabled={isSaving}
           />{" "}
-          Enable Paperless-ngx Integration
+          Search Paperless documents that aren&apos;t imported yet
         </label>
+        <p className={styles.helpText}>
+          The URL and token are also used by Documents → Manage → Import from
+          Paperless, which moves documents into the library (with better OCR
+          and tagging). This checkbox only controls searching documents still
+          in Paperless.
+        </p>
       </div>
 
       <div className={styles.buttonGroup}>

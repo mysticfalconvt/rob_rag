@@ -105,7 +105,7 @@ export async function parseGoodreadsRSS(
 
     // Parse shelves from RSS (comma-separated string)
     const shelvesString = item.user_shelves?.[0];
-    let shelvesJson = undefined;
+    let shelvesJson;
     if (shelvesString) {
       const shelvesArray = shelvesString
         .split(",")
@@ -210,12 +210,21 @@ export async function importBooksForUser(
         existingDates = [existing.dateRead.toISOString()];
       }
 
+      // A date the daily sync estimated gives way to the export's real one
+      const replacesEstimate = existing.dateReadInferred && !!book.dateRead;
+      if (replacesEstimate && existing.dateRead) {
+        const estimate = existing.dateRead.toISOString();
+        existingDates = existingDates.filter((d) => d !== estimate);
+      }
+
       // Check if this is a new read date
       const newDateStr = book.dateRead?.toISOString();
       const isNewRead = newDateStr && !existingDates.includes(newDateStr);
 
       let updatedDates = existingDates;
-      let updatedReadCount = existing.readCount;
+      let updatedReadCount = replacesEstimate
+        ? Math.max(1, existingDates.length)
+        : existing.readCount;
 
       if (isNewRead && newDateStr) {
         updatedDates = [...existingDates, newDateStr].sort(); // Sort chronologically
@@ -224,13 +233,16 @@ export async function importBooksForUser(
         updatedReadCount =
           existingDates.length === 0
             ? Math.max(book.readCount || 1, existing.readCount)
-            : existing.readCount + 1;
+            : replacesEstimate
+              ? existingDates.length + 1
+              : existing.readCount + 1;
       }
 
       const updateData = {
         ...book,
         readCount: updatedReadCount,
         dateRead: book.dateRead || existing.dateRead, // Keep most recent
+        ...(replacesEstimate ? { dateReadInferred: false } : {}),
         readDates: JSON.stringify(updatedDates),
       };
 
@@ -262,7 +274,10 @@ export async function importBooksForUser(
  * @param userId - User ID to index books for
  * @param onlyNew - If true, only index books that haven't been indexed or have been updated (incremental)
  */
-export async function indexGoodreadsBooks(userId: string, onlyNew: boolean = true): Promise<number> {
+export async function indexGoodreadsBooks(
+  userId: string,
+  onlyNew: boolean = true,
+): Promise<number> {
   const { generateEmbedding } = await import("./ai");
 
   // Get user with books
@@ -288,19 +303,11 @@ export async function indexGoodreadsBooks(userId: string, onlyNew: boolean = tru
   for (const book of user.goodreadsBooks) {
     const filePath = `goodreads://${userId}/${book.id}`;
 
-    // Check if book needs indexing (incremental mode)
-    if (onlyNew) {
-      const existingFile = await prisma.indexedFile.findUnique({
-        where: { filePath },
-      });
-
-      // Skip if already indexed and book hasn't been updated since last index
-      if (existingFile && existingFile.lastIndexed && book.updatedAt) {
-        if (book.updatedAt <= existingFile.lastIndexed) {
-          skipped++;
-          continue; // Skip this book, already up-to-date
-        }
-      }
+    // Incremental: skip books unchanged since their last embedding.
+    // (lastEmbedded is written with raw SQL so it doesn't bump updatedAt.)
+    if (onlyNew && book.lastEmbedded && book.updatedAt <= book.lastEmbedded) {
+      skipped++;
+      continue;
     }
 
     // Book needs indexing - delete old chunk for THIS book only
@@ -326,27 +333,6 @@ export async function indexGoodreadsBooks(userId: string, onlyNew: boolean = tru
       }
     }
 
-    // Create or update IndexedFile entry for this book
-    const now = new Date();
-    await prisma.indexedFile.upsert({
-      where: { filePath },
-      update: {
-        chunkCount: 1,
-        lastIndexed: now,
-        lastModified: book.updatedAt || now,
-        status: "indexed",
-      },
-      create: {
-        filePath,
-        fileHash: book.id, // Use book ID as hash
-        chunkCount: 1,
-        lastIndexed: now,
-        lastModified: book.updatedAt || now,
-        status: "indexed",
-        source: "goodreads",
-      },
-    });
-
     // Create DocumentChunk with pgvector embedding using raw SQL
     const { v4: uuidv4 } = await import("uuid");
     const chunkId = uuidv4();
@@ -366,6 +352,9 @@ export async function indexGoodreadsBooks(userId: string, onlyNew: boolean = tru
         ${book.userRating}, ${book.dateRead?.toISOString()}, ${readDates.join("|")},
         ${book.readCount}, ${shelves.join("|")}, ${1}, NOW(), NOW(), NOW()
       )
+    `;
+    await prisma.$executeRaw`
+      UPDATE "GoodreadsBook" SET "lastEmbedded" = NOW() WHERE id = ${book.id}
     `;
     indexed++;
   }
@@ -422,7 +411,14 @@ export function generateBookChunk(userName: string, book: any): string {
   }
 
   if (readDates.length > 0) {
-    if (readDates.length === 1) {
+    if (readDates.length === 1 && book.dateReadInferred) {
+      const date = new Date(readDates[0]).toLocaleDateString("en-US", {
+        month: "long",
+        day: "numeric",
+        year: "numeric",
+      });
+      parts.push(`finishing around ${date}`);
+    } else if (readDates.length === 1) {
       const date = new Date(readDates[0]);
       const monthYear = date.toLocaleDateString("en-US", {
         month: "long",

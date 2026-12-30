@@ -233,20 +233,22 @@ export async function checkForDuplicate(
       id: { not: doc.id },
       status: "ready",
       OR: or,
-      // Never point back at a document already flagged as a copy of this one
-      NOT: { duplicateOfId: doc.id },
-      ...(options.onlyOlder
-        ? {
-            AND: [
+      AND: [
+        // Never point back at a document already flagged as a copy of this
+        // one. Spelled out with an explicit null branch: Prisma's NOT on a
+        // nullable column also drops the NULL rows (i.e. every unflagged doc).
+        { OR: [{ duplicateOfId: null }, { duplicateOfId: { not: doc.id } }] },
+        ...(options.onlyOlder
+          ? [
               {
                 OR: [
                   { importedAt: { lt: doc.importedAt } },
                   { importedAt: doc.importedAt, id: { lt: doc.id } },
                 ],
               },
-            ],
-          }
-        : {}),
+            ]
+          : []),
+      ],
     },
     select: featureSelect,
     take: 500,

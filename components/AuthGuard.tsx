@@ -67,7 +67,11 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
     if (pathname === "/") return null; // Chat page uses ChatHeader
     if (pathname === "/status") return "Status";
     if (pathname === "/config") return "Config";
-    if (pathname === "/files") return "Files";
+    if (pathname?.startsWith("/files")) return "Notes & Files";
+    if (pathname?.startsWith("/documents")) return "Documents";
+    if (pathname === "/books") return "Books";
+    if (pathname === "/tags") return "Tags";
+    if (pathname === "/scheduled") return "Scheduled";
     if (pathname === "/admin/users") return "Users";
     if (pathname === "/admin/dashboard") return "Dashboard";
     return undefined; // Default to RobRAG with icon

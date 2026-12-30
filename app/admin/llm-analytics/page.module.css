@@ -517,3 +517,27 @@
     color: #e5e7eb;
   }
 }
+
+/* Phones: single column, tables scroll sideways, clear the mobile header */
+@media (max-width: 768px) {
+  .container {
+    padding: 1rem;
+    padding-top: 4rem;
+  }
+
+  .container > * {
+    min-width: 0;
+  }
+
+  .table {
+    display: block;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 768px) {
+  .breakdowns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

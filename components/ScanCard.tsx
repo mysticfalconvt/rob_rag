@@ -3,8 +3,7 @@
 import styles from "./ScanCard.module.css";
 
 interface ScanCardProps {
-  uploadedFiles?: number;
-  syncedFiles?: number;
+  files?: number;
   paperlessDocuments?: number;
   paperlessEnabled?: boolean;
   goodreadsBooks?: number;
@@ -14,9 +13,9 @@ interface ScanCardProps {
   onForceReindexAll: () => void;
 }
 
+/** Incremental scans: pick up new and changed items only. */
 export default function ScanCard({
-  uploadedFiles,
-  syncedFiles,
+  files,
   paperlessDocuments,
   paperlessEnabled,
   goodreadsBooks,
@@ -25,24 +24,43 @@ export default function ScanCard({
   onScanAll,
   onForceReindexAll,
 }: ScanCardProps) {
+  const button = (
+    source: string,
+    label: string,
+    icon: string,
+    text: string,
+  ) => (
+    <button
+      type="button"
+      onClick={() => onScanSource(source, label)}
+      disabled={isScanning !== null}
+      className={styles.scanButton}
+    >
+      <i className={`fas ${icon} ${isScanning === source ? "fa-spin" : ""}`} />
+      {isScanning === source ? "Scanning..." : text}
+    </button>
+  );
+
   return (
     <div className={styles.card}>
-      <h2>Scan & Index (Incremental)</h2>
+      <h2>Scan &amp; Index (Incremental)</h2>
       <p className={styles.description}>
-        Scan checks for new/changed files and indexes only what's needed. This is fast and efficient.
+        Picks up new and changed notes, files and books and indexes only what
+        changed. Library documents are indexed automatically when processed.
       </p>
 
       <div className={styles.section}>
         <h3>Scan All Sources</h3>
         <div className={styles.scanButtons}>
           <button
+            type="button"
             onClick={onScanAll}
             disabled={isScanning !== null}
             className={styles.scanButton}
           >
             <i
               className={`fas fa-sync ${isScanning === "all" ? "fa-spin" : ""}`}
-            ></i>
+            />
             {isScanning === "all" ? "Scanning..." : "Scan All Now"}
           </button>
         </div>
@@ -51,77 +69,48 @@ export default function ScanCard({
       <div className={styles.section}>
         <h3>Scan by Source</h3>
         <div className={styles.scanButtons}>
-          {uploadedFiles !== undefined && (
-            <button
-              onClick={() => onScanSource("uploaded", "Uploaded")}
-              disabled={isScanning !== null}
-              className={styles.scanButton}
-            >
-              <i
-                className={`fas fa-upload ${isScanning === "uploaded" ? "fa-spin" : ""}`}
-              ></i>
-              {isScanning === "uploaded"
-                ? "Scanning..."
-                : `Scan Uploaded Files (${uploadedFiles})`}
-            </button>
+          {button(
+            "local",
+            "Notes & files",
+            "fa-sticky-note",
+            `Notes & files${files !== undefined ? ` (${files})` : ""}`,
           )}
-          {syncedFiles !== undefined && (
-            <button
-              onClick={() => onScanSource("local", "Local")}
-              disabled={isScanning !== null}
-              className={styles.scanButton}
-            >
-              <i
-                className={`fas fa-folder ${isScanning === "local" ? "fa-spin" : ""}`}
-              ></i>
-              {isScanning === "local"
-                ? "Scanning..."
-                : `Scan Local Files (${syncedFiles})`}
-            </button>
-          )}
-          {paperlessEnabled && (
-            <button
-              onClick={() => onScanSource("paperless", "Paperless")}
-              disabled={isScanning !== null}
-              className={styles.scanButton}
-            >
-              <i
-                className={`fas fa-file-archive ${isScanning === "paperless" ? "fa-spin" : ""}`}
-              ></i>
-              {isScanning === "paperless"
-                ? "Scanning..."
-                : `Scan Paperless${paperlessDocuments !== undefined ? ` (${paperlessDocuments})` : ""}`}
-            </button>
-          )}
-          {goodreadsBooks !== undefined && goodreadsBooks > 0 && (
-            <button
-              onClick={() => onScanSource("goodreads", "Goodreads")}
-              disabled={isScanning !== null}
-              className={styles.scanButton}
-            >
-              <i
-                className={`fas fa-book ${isScanning === "goodreads" ? "fa-spin" : ""}`}
-              ></i>
-              {isScanning === "goodreads"
-                ? "Scanning..."
-                : `Scan Goodreads (${goodreadsBooks})`}
-            </button>
-          )}
+          {paperlessEnabled &&
+            button(
+              "paperless",
+              "Paperless",
+              "fa-file-archive",
+              `Paperless, not yet imported${paperlessDocuments !== undefined ? ` (${paperlessDocuments})` : ""}`,
+            )}
+          {goodreadsBooks !== undefined &&
+            goodreadsBooks > 0 &&
+            button(
+              "goodreads",
+              "Goodreads",
+              "fa-book",
+              `Goodreads (${goodreadsBooks})`,
+            )}
         </div>
       </div>
 
       <div className={styles.section}>
-        <h3>Force Reindex</h3>
+        <h3>Rebuild</h3>
+        <p className={styles.description}>
+          Clears and rebuilds the notes, files, Paperless and Goodreads index.
+          Library documents and calendar events are kept (use Reindex by Source
+          for those).
+        </p>
         <div className={styles.scanButtons}>
           <button
+            type="button"
             onClick={onForceReindexAll}
             disabled={isScanning !== null}
             className={`${styles.scanButton} ${styles.dangerButton}`}
           >
             <i
               className={`fas fa-exclamation-triangle ${isScanning === "reindex" ? "fa-spin" : ""}`}
-            ></i>
-            {isScanning === "reindex" ? "Reindexing..." : "Force Reindex All"}
+            />
+            {isScanning === "reindex" ? "Rebuilding..." : "Rebuild index"}
           </button>
         </div>
       </div>

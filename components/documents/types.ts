@@ -35,6 +35,7 @@ export interface LibraryDocument {
   customFields: Record<string, unknown> | null;
   fieldStatus: Record<string, "suggested" | "confirmed"> | null;
   needsReview: boolean;
+  excerpt?: string | null;
   duplicateOfId: string | null;
   duplicateStatus: "suspected" | "dismissed" | null;
   ocrMethod: string | null;

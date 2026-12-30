@@ -145,3 +145,17 @@
     color: #9ca3af;
   }
 }
+
+.models {
+  font-size: 0.8rem;
+  color: #6b7280;
+  margin: -0.25rem 0 0.75rem;
+  padding-left: 0.25rem;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-color-scheme: dark) {
+  .models {
+    color: #9ca3af;
+  }
+}

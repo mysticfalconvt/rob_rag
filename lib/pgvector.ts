@@ -232,6 +232,108 @@ export async function searchWithPgVector(
   }
 }
 
+/** Keyword hits must contain at least this share of the query's words. */
+const KEYWORD_MIN_COVERAGE = 0.5;
+/** Score bonus for a keyword hit that contains every query word. */
+const KEYWORD_BOOST = 0.15;
+
+/**
+ * Keyword (full-text) search, to complement vector search: exact terms such
+ * as account or policy numbers, names and rare words are often missed by
+ * embeddings. Any query word may match (OR); hits must contain at least half
+ * of the meaningful words. Each hit is scored by its vector similarity plus a
+ * bonus proportional to how many query words it contains, so results merge
+ * cleanly with vector results. No index: ~250 ms over the whole library.
+ */
+export async function searchKeyword(
+  query: string,
+  queryEmbedding: number[],
+  limit: number = 8,
+  sourceFilter?: Parameters<typeof buildSourceWhereClause>[0],
+  filePathFilter?: string,
+): Promise<SearchResult[]> {
+  const vectorStr = embeddingToSql(queryEmbedding);
+  const whereClause = buildSourceWhereClause(sourceFilter, filePathFilter);
+  const extra = whereClause ? `AND ${whereClause.replace(/^WHERE /, "")}` : "";
+  const rows = await prisma.$queryRawUnsafe<
+    Array<{
+      content: string;
+      fileName: string;
+      filePath: string;
+      fileType: string | null;
+      source: string;
+      chunkIndex: number | null;
+      totalChunks: number | null;
+      userId: string | null;
+      userName: string | null;
+      bookTitle: string | null;
+      bookAuthor: string | null;
+      userRating: number | null;
+      dateRead: string | null;
+      shelves: string | null;
+      distance: number;
+      matched: bigint | number;
+      total: number;
+    }>
+  >(
+    `
+    WITH q AS (
+      SELECT
+        NULLIF(replace(plainto_tsquery('english', $1)::text, '&', '|'), '') AS tq,
+        tsvector_to_array(to_tsvector('english', $1)) AS lex
+    ),
+    hits AS (
+      SELECT "DocumentChunk".*,
+        ts_rank_cd(to_tsvector('english', content), q.tq::tsquery) AS rank
+      FROM "DocumentChunk", q
+      WHERE q.tq IS NOT NULL
+        AND to_tsvector('english', content) @@ q.tq::tsquery
+        ${extra}
+      ORDER BY rank DESC
+      LIMIT ${Math.max(1, Math.floor(limit)) * 3}
+    )
+    SELECT hits.content, hits."fileName", hits."filePath", hits."fileType",
+      hits.source, hits."chunkIndex", hits."totalChunks", hits."userId",
+      hits."userName", hits."bookTitle", hits."bookAuthor", hits."userRating",
+      hits."dateRead", hits.shelves,
+      hits.embedding <=> '${vectorStr}'::vector AS distance,
+      (SELECT count(*) FROM unnest(q.lex) l
+        WHERE to_tsvector('english', hits.content) @@ to_tsquery('english', quote_literal(l))
+      ) AS matched,
+      cardinality(q.lex) AS total
+    FROM hits, q
+    ORDER BY hits.rank DESC
+    `,
+    query,
+  );
+
+  return rows
+    .map((r) => ({ r, coverage: r.total ? Number(r.matched) / r.total : 0 }))
+    .filter(({ coverage }) => coverage >= KEYWORD_MIN_COVERAGE)
+    .sort((a, b) => b.coverage - a.coverage)
+    .slice(0, limit)
+    .map(({ r, coverage }) => ({
+      content: r.content,
+      metadata: {
+        filePath: r.filePath,
+        fileName: r.fileName,
+        fileType: r.fileType,
+        source: r.source,
+        userId: r.userId,
+        userName: r.userName,
+        bookTitle: r.bookTitle,
+        bookAuthor: r.bookAuthor,
+        userRating: r.userRating,
+        dateRead: r.dateRead,
+        shelves: r.shelves,
+        chunkIndex: r.chunkIndex,
+        totalChunks: r.totalChunks,
+        keywordMatch: true,
+      },
+      score: Math.min(1, 1 - r.distance / 2 + KEYWORD_BOOST * coverage),
+    }));
+}
+
 /**
  * Hybrid search: combine metadata filters with vector similarity
  * This is the key advantage of pgvector - one query for both!

@@ -6,7 +6,6 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import FilesHeader from "@/components/FilesHeader";
 import FileFilterBar from "@/components/FileFilterBar";
 import TagFilter from "@/components/TagFilter";
-import BulkTagGeneration from "@/components/BulkTagGeneration";
 import FileTableRow from "@/components/FileTableRow";
 import styles from "./page.module.css";
 
@@ -219,16 +218,17 @@ export default function FilesPage() {
     let message: string;
     if (isPaperless) {
       message =
-        "Are you sure you want to remove this Paperless-ngx document from the index? The document will NOT be deleted from Paperless-ngx.";
+        "Remove this Paperless-ngx document from search? The next scan adds it back; import it into the document library instead (Documents → Manage). It will NOT be deleted from Paperless-ngx.";
     } else if (isGoodreads) {
       message =
         "Are you sure you want to remove this Goodreads book from the index? The book data will NOT be deleted from your Goodreads library.";
-    } else if (isUploadedOcr) {
-      message =
-        "Are you sure you want to delete this uploaded document? This will remove it from the index AND delete both the original file and OCR output from disk.";
-    } else if (isUploadedFile) {
-      message =
-        "Are you sure you want to delete this file? This will remove it from the index AND delete it from the disk.";
+    } else if (isUploadedOcr || isUploadedFile) {
+      // Old uploads are moved into the document library by Manage library →
+      // "Migrate old uploads"; deleting here would destroy the original first.
+      alert(
+        "Old uploads are moved into the document library instead of deleted here. Use Documents → Manage → Migrate old uploads, then delete it from the library if you don't want it.",
+      );
+      return;
     } else {
       message =
         "Are you sure you want to remove this file from the index? The file on disk will NOT be deleted.";
@@ -521,7 +521,6 @@ export default function FilesPage() {
         onSearchChange={setSearchQuery}
       />
 
-      <BulkTagGeneration onComplete={() => queryClient.invalidateQueries({ queryKey: ['files'] })} />
 
       <TagFilter
         selectedTags={selectedTags}
@@ -826,7 +825,6 @@ export default function FilesPage() {
                       isScanning={isScanning}
                       onReindex={handleReindex}
                       onDelete={handleDelete}
-                      onUseCustomOcr={handleUseCustomOcr}
                     />
                   );
                 })}

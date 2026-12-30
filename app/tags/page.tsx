@@ -9,6 +9,8 @@ interface Tag {
   name: string;
   status: string;
   color?: string;
+  /** Guidance for the auto-tagger: what belongs under this tag */
+  description?: string | null;
   documentCount: number;
   createdAt: string;
   updatedAt: string;
@@ -22,6 +24,7 @@ export default function TagsPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [editingTag, setEditingTag] = useState<Tag | null>(null);
   const [editedTagName, setEditedTagName] = useState("");
+  const [editedDescription, setEditedDescription] = useState("");
   const [mergingTag, setMergingTag] = useState<Tag | null>(null);
   const [mergeTargetId, setMergeTargetId] = useState("");
   const [newTagName, setNewTagName] = useState("");
@@ -103,6 +106,7 @@ export default function TagsPage() {
   const handleStartEdit = (tag: Tag) => {
     setEditingTag(tag);
     setEditedTagName(tag.name);
+    setEditedDescription(tag.description ?? "");
   };
 
   const handleSaveEdit = async () => {
@@ -114,6 +118,7 @@ export default function TagsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: editedTagName,
+          description: editedDescription,
         }),
       });
       if (res.ok) {
@@ -202,7 +207,16 @@ export default function TagsPage() {
   return (
     <div className={styles.container}>
       <div className={styles.header}>
-        <h1>Tag Management</h1>
+        <div>
+          <h1>Tag Management</h1>
+          <p className={styles.intro}>
+            Fewer tags work better: the auto-tagger only picks approved tags, and
+            types, senders and people are separate fields, not tags. Each
+            tag&apos;s description tells the tagger what belongs under it. See{" "}
+            <a href="/documents/manage">Documents → Manage → Tag clean-up</a>{" "}
+            for merge suggestions.
+          </p>
+        </div>
         <div className={styles.stats}>
           <span className={styles.stat}>
             Total: <strong>{tags.length}</strong>
@@ -280,6 +294,14 @@ export default function TagsPage() {
               className={styles.input}
               autoFocus
             />
+            <textarea
+              value={editedDescription}
+              onChange={(e) => setEditedDescription(e.target.value)}
+              placeholder="What belongs under this tag (guides the auto-tagger)"
+              className={styles.input}
+              rows={3}
+              style={{ marginTop: "0.5rem", width: "100%", resize: "vertical" }}
+            />
             <div className={styles.modalActions}>
               <button onClick={handleSaveEdit} className={styles.saveButton}>
                 <i className="fas fa-save"></i> Save
@@ -349,6 +371,9 @@ export default function TagsPage() {
                     <span className={styles.pendingBadge}>Pending</span>
                   )}
                 </div>
+                {tag.description && (
+                  <div className={styles.tagDescription}>{tag.description}</div>
+                )}
                 <div className={styles.tagMeta}>
                   <span className={styles.docCount}>
                     {tag.documentCount} {tag.documentCount === 1 ? "document" : "documents"}

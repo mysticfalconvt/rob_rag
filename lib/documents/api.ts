@@ -95,6 +95,11 @@ export function serializeDocument(doc: any) {
     importedAt: doc.importedAt,
     processedAt: doc.processedAt,
     summary: doc.summary,
+    // Start of the text, for a page-style preview when there is no thumbnail
+    excerpt:
+      !doc.thumbnailKey && typeof doc.content === "string"
+        ? doc.content.slice(0, 700)
+        : null,
     notes: doc.notes,
     asn: doc.asn,
     customFields: doc.customFields,

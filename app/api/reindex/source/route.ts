@@ -1,6 +1,8 @@
-import { NextRequest, NextResponse } from "next/server";
-import prisma from "@/lib/prisma";
+import { type NextRequest, NextResponse } from "next/server";
+import { INDEX_JOB } from "@/lib/documents/constants";
 import { indexFile, scanPaperlessDocuments } from "@/lib/indexer";
+import { enqueueJob } from "@/lib/jobs/queue";
+import prisma from "@/lib/prisma";
 import { requireAdmin } from "@/lib/session";
 
 export async function POST(req: NextRequest) {
@@ -9,17 +11,39 @@ export async function POST(req: NextRequest) {
     await requireAdmin(req);
     const { source } = await req.json();
 
-    if (
-      !source ||
-      !["uploaded", "synced", "paperless", "goodreads", "google-calendar"].includes(source)
-    ) {
+    const SOURCES = [
+      "synced",
+      "paperless",
+      "goodreads",
+      "google-calendar",
+      "document",
+      "failed",
+    ];
+    if (!source || !SOURCES.includes(source)) {
       return NextResponse.json(
-        {
-          error:
-            "Invalid source. Must be: uploaded, synced, paperless, goodreads, or google-calendar",
-        },
+        { error: `Invalid source. Must be one of: ${SOURCES.join(", ")}` },
         { status: 400 },
       );
+    }
+
+    if (source === "document") {
+      // Library documents: re-embed in the background job queue
+      const docs = await prisma.document.findMany({
+        where: { status: "ready" },
+        select: { id: true },
+      });
+      for (const d of docs) {
+        await enqueueJob(
+          INDEX_JOB,
+          { documentId: d.id },
+          { dedupeKey: `${INDEX_JOB}:${d.id}` },
+        );
+      }
+      return NextResponse.json({
+        success: true,
+        message: `Queued ${docs.length} library documents for re-embedding`,
+        count: docs.length,
+      });
     }
 
     console.log(`🔄 Reindexing ${source} documents...`);
@@ -46,7 +70,9 @@ export async function POST(req: NextRequest) {
 
       // Re-sync from Google Calendar (will exclude birthdays with our new filters)
       console.log("📅 Re-syncing calendar events from Google...");
-      const { syncCalendarEvents, indexCalendarEvents } = await import("@/lib/googleCalendar");
+      const { syncCalendarEvents, indexCalendarEvents } = await import(
+        "@/lib/googleCalendar"
+      );
 
       const syncResult = await syncCalendarEvents();
       const indexed = await indexCalendarEvents();
@@ -85,9 +111,12 @@ export async function POST(req: NextRequest) {
         ...result,
       });
     } else {
-      // Reindex uploaded or synced files
+      // Notes & files from the synced folder, or every file that failed
       const files = await prisma.indexedFile.findMany({
-        where: { source },
+        where:
+          source === "failed"
+            ? { status: "error" }
+            : { source: { in: ["synced", "local", "uploaded", "user_note"] } },
       });
 
       let indexed = 0;
@@ -105,7 +134,10 @@ export async function POST(req: NextRequest) {
 
       return NextResponse.json({
         success: true,
-        message: `Reindexed ${indexed} ${source} files`,
+        message:
+          source === "failed"
+            ? `Retried ${files.length} files: ${indexed} indexed, ${failed} still failing`
+            : `Reindexed ${indexed} files`,
         indexed,
         failed,
       });

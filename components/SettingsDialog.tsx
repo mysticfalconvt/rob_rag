@@ -100,8 +100,8 @@ export default function SettingsDialog({
                 className={`${styles.filterToggle} ${useUploaded ? styles.active : ""}`}
                 onClick={onToggleUploaded}
               >
-                <i className="fas fa-upload"></i>
-                <span>Uploaded</span>
+                <i className="fas fa-folder-open"></i>
+                <span>Documents</span>
                 <i
                   className={`fas ${useUploaded ? "fa-check-circle" : "fa-circle"}`}
                 ></i>
@@ -111,8 +111,8 @@ export default function SettingsDialog({
                 className={`${styles.filterToggle} ${useSynced ? styles.active : ""}`}
                 onClick={onToggleSynced}
               >
-                <i className="fas fa-sync"></i>
-                <span>Synced</span>
+                <i className="fas fa-sticky-note"></i>
+                <span>Notes &amp; files</span>
                 <i
                   className={`fas ${useSynced ? "fa-check-circle" : "fa-circle"}`}
                 ></i>
@@ -122,8 +122,8 @@ export default function SettingsDialog({
                 className={`${styles.filterToggle} ${usePaperless ? styles.active : ""}`}
                 onClick={onTogglePaperless}
               >
-                <i className="fas fa-file-archive"></i>
-                <span>Paperless</span>
+                <i className="fas fa-calendar-alt"></i>
+                <span>Calendar</span>
                 <i
                   className={`fas ${usePaperless ? "fa-check-circle" : "fa-circle"}`}
                 ></i>

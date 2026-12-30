@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import TextPreview from "@/components/documents/TextPreview";
 import {
   fetchJson,
   formatDate,
@@ -30,6 +31,13 @@ function DocumentCard({ doc }: { doc: LibraryDocument }) {
         {doc.thumbnailUrl ? (
           // biome-ignore lint/performance/noImgElement: authenticated API image
           <img src={doc.thumbnailUrl} alt="" loading="lazy" />
+        ) : doc.excerpt ? (
+          <TextPreview
+            title={doc.title}
+            excerpt={doc.excerpt}
+            mimeType={doc.mimeType}
+            filename={doc.originalFilename}
+          />
         ) : (
           <i
             className={`fas ${doc.mimeType.startsWith("image/") ? "fa-file-image" : "fa-file-alt"}`}
@@ -111,6 +119,13 @@ function ReviewItem({
         {doc.thumbnailUrl ? (
           // biome-ignore lint/performance/noImgElement: authenticated API image
           <img src={doc.thumbnailUrl} alt="" loading="lazy" />
+        ) : doc.excerpt ? (
+          <TextPreview
+            title={doc.title}
+            excerpt={doc.excerpt}
+            mimeType={doc.mimeType}
+            filename={doc.originalFilename}
+          />
         ) : (
           <i className="fas fa-file-alt" />
         )}

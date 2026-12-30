@@ -217,7 +217,6 @@ function FileViewerPageContent() {
         paperlessUrl={fileData.paperlessUrl}
         originalDocPath={fileData.metadata.originalDocPath}
         paperlessId={fileData.paperlessId}
-        onRevertOcr={isReverting ? undefined : handleRevertOcr}
       />
 
       <FileMetadata

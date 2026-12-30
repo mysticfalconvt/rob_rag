@@ -195,6 +195,75 @@ function resolveSourceFilter(
   return llmFilter || "all";
 }
 
+const LIBRARY_DOCUMENT_PREFIX = "document://";
+
+/**
+ * Single-document chat about a library document: small documents are given
+ * whole, with their metadata; larger ones are searched chunk by chunk.
+ */
+async function searchLibraryDocument(
+  documentPath: string,
+  query: string,
+  onEmbeddingMetrics?: (metrics: LLMCallMetrics) => void | Promise<void>,
+): Promise<string> {
+  const id = documentPath.slice(LIBRARY_DOCUMENT_PREFIX.length);
+  const doc = await prisma.document.findUnique({
+    where: { id },
+    include: {
+      documentType: true,
+      correspondent: true,
+      people: { include: { person: true } },
+      tags: { include: { tag: true } },
+    },
+  });
+  if (!doc) return `Document not found: ${documentPath}`;
+
+  const custom = Object.entries(
+    (doc.customFields as Record<string, unknown> | null) ?? {},
+  )
+    .filter(([k, v]) => k !== "paperless" && v !== null && v !== "")
+    .map(([k, v]) => `${k}: ${String(v)}`);
+  const header = [
+    `Document: ${doc.title}`,
+    doc.documentType ? `Type: ${doc.documentType.name}` : null,
+    doc.correspondent ? `From: ${doc.correspondent.name}` : null,
+    doc.people.length
+      ? `For: ${doc.people.map((p) => p.person.name).join(", ")}`
+      : null,
+    doc.documentDate
+      ? `Date: ${doc.documentDate.toISOString().slice(0, 10)}`
+      : null,
+    doc.tags.length
+      ? `Tags: ${doc.tags.map((t) => t.tag.name).join(", ")}`
+      : null,
+    ...custom,
+    doc.pageCount ? `Pages: ${doc.pageCount}` : null,
+    doc.summary ? `Summary: ${doc.summary}` : null,
+    doc.notes ? `Notes: ${doc.notes}` : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const text = doc.content ?? "";
+  if (text.length <= 16000) {
+    return `${header}\n(Full text - single document chat)\n${text || "(no text extracted)"}`;
+  }
+  const results = await search(
+    query,
+    12,
+    undefined,
+    onEmbeddingMetrics,
+    documentPath,
+  );
+  if (results.length === 0) {
+    return `${header}\n(No sections of this document matched the question.)`;
+  }
+  const sections = results
+    .sort((a, b) => (a.metadata.chunkIndex ?? 0) - (b.metadata.chunkIndex ?? 0))
+    .map((r) => r.content);
+  return `${header}\n(Relevant sections of a long document)\n${sections.join("\n---\n")}`;
+}
+
 /**
  * Search within a single document (for document-chat mode).
  */
@@ -203,6 +272,9 @@ async function searchSingleDocument(
   query: string,
   onEmbeddingMetrics?: (metrics: LLMCallMetrics) => void | Promise<void>,
 ): Promise<string> {
+  if (documentPath.startsWith(LIBRARY_DOCUMENT_PREFIX)) {
+    return searchLibraryDocument(documentPath, query, onEmbeddingMetrics);
+  }
   const fileRecord = await prisma.indexedFile.findUnique({
     where: { filePath: documentPath },
     select: { chunkCount: true, source: true, paperlessTitle: true },

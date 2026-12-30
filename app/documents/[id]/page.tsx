@@ -305,6 +305,13 @@ export default function DocumentDetailPage() {
           >
             <i className="fas fa-external-link-alt" /> Open
           </a>
+          <Link
+            href={`/?document=${encodeURIComponent(`document://${doc.id}`)}`}
+            className={styles.button}
+            title="Ask questions about this document"
+          >
+            <i className="fas fa-comments" /> Chat
+          </Link>
           <button
             type="button"
             className={styles.button}
