@@ -1,14 +1,15 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { requireAuth } from "@/lib/session";
+import { requireAdmin } from "@/lib/session";
 import { getAuthUrl } from "@/lib/googleCalendar";
+import { issueOAuthState } from "@/lib/oauthState";
 
 /**
  * Initiate Google OAuth flow
  */
 export async function GET(req: NextRequest) {
   try {
-    // Require authentication (admin only could be enforced here)
-    await requireAuth(req);
+    // Connecting the household calendar is an admin action
+    const session = await requireAdmin(req);
 
     // Get origin from request - check multiple headers for production environments
     const forwardedHost = req.headers.get("x-forwarded-host");
@@ -36,10 +37,17 @@ export async function GET(req: NextRequest) {
       host,
       urlOrigin
     });
-    const authUrl = await getAuthUrl(origin);
+    const state = await issueOAuthState("google-calendar", session.user.id);
+    const authUrl = await getAuthUrl(origin, state);
 
     return NextResponse.json({ authUrl });
   } catch (error) {
+    if (error instanceof Error && error.message === "Unauthorized") {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    if (error instanceof Error && error.message.startsWith("Forbidden")) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+    }
     console.error("[GoogleAuth] Error initiating OAuth:", error);
     return NextResponse.json(
       {

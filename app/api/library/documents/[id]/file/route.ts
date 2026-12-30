@@ -1,6 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { authOrResponse, jsonError } from "@/lib/documents/api";
 import { visibleDocumentWhere } from "@/lib/documents/visibility";
+import { servePolicyFor } from "@/lib/documents/servePolicy";
 import prisma from "@/lib/prisma";
 import { getObjectStream } from "@/lib/storage";
 
@@ -40,14 +41,15 @@ export async function GET(
     const filename = safeTitle
       ? `${safeTitle}.${ext}`
       : doc.originalFilename || `document.${ext}`;
-    const disposition =
-      req.nextUrl.searchParams.get("download") === "1"
-        ? "attachment"
-        : "inline";
+    // Only PDFs and safe raster images are shown inline; text is sent as
+    // text/plain and anything else downloads (never HTML/SVG inline).
+    const policy = servePolicyFor(doc.mimeType || obj.contentType, {
+      download: req.nextUrl.searchParams.get("download") === "1",
+    });
     const headers: Record<string, string> = {
-      "Content-Type":
-        doc.mimeType || obj.contentType || "application/octet-stream",
-      "Content-Disposition": `${disposition}; filename*=UTF-8''${encodeURIComponent(filename)}`,
+      ...policy.headers,
+      "Content-Type": policy.contentType,
+      "Content-Disposition": `${policy.disposition}; filename*=UTF-8''${encodeURIComponent(filename)}`,
       "Accept-Ranges": "bytes",
       "Cache-Control": "private, max-age=3600",
     };

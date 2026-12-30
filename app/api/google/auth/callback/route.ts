@@ -1,5 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { handleAuthCallback } from "@/lib/googleCalendar";
+import { consumeOAuthState } from "@/lib/oauthState";
+import { requireAdmin } from "@/lib/session";
 
 /**
  * Handle Google OAuth callback
@@ -19,6 +21,26 @@ export async function GET(req: NextRequest) {
     if (!code) {
       return NextResponse.redirect(
         new URL("/status?error=No authorization code received", req.url)
+      );
+    }
+
+    // Only an admin who started this flow in this browser can complete it
+    let session: Awaited<ReturnType<typeof requireAdmin>>;
+    try {
+      session = await requireAdmin(req);
+    } catch {
+      return NextResponse.redirect(
+        new URL("/status?error=Sign in as an admin to connect Google Calendar", req.url)
+      );
+    }
+    const stateOk = await consumeOAuthState(
+      "google-calendar",
+      searchParams.get("state"),
+      session.user.id,
+    );
+    if (!stateOk) {
+      return NextResponse.redirect(
+        new URL("/status?error=Google sign-in expired or did not match. Try again.", req.url)
       );
     }
 

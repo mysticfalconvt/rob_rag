@@ -1,7 +1,7 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { goodreadsProfileId } from "@/lib/goodreadsWidget";
 import prisma from "@/lib/prisma";
-import { requireAuth } from "@/lib/session";
+import { adminOnlyResponse, requireAuth } from "@/lib/session";
 
 /**
  * Configure a user's Goodreads source. Goodreads retired RSS feeds, so this now
@@ -9,7 +9,9 @@ import { requireAuth } from "@/lib/session";
  */
 export async function POST(req: NextRequest) {
   try {
-    await requireAuth(req);
+    // Admin only
+    const denied = await adminOnlyResponse(req);
+    if (denied) return denied;
     const { userId, rssFeedUrl } = await req.json();
 
     if (!userId || !rssFeedUrl) {

@@ -2,6 +2,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/session";
 import { google } from "googleapis";
 import prisma from "@/lib/prisma";
+import { issueOAuthState } from "@/lib/oauthState";
 
 /**
  * GET /api/email/auth/gmail/login?accountId=xxx
@@ -80,7 +81,8 @@ export async function GET(req: NextRequest) {
       access_type: "offline",
       scope: scopes,
       prompt: "consent",
-      state: accountId, // Pass accountId through OAuth state
+      // Random state bound to this session, user and account
+      state: await issueOAuthState("gmail", session.user.id, accountId),
     });
 
     console.log(`[GmailOAuth] Initiating OAuth for account ${accountId}, redirect: ${redirectUri}`);

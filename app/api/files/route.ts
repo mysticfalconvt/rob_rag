@@ -1,9 +1,10 @@
 import fs from "node:fs/promises";
+import path from "node:path";
 import { type NextRequest, NextResponse } from "next/server";
 import { deleteFileIndex, indexFile } from "@/lib/indexer";
 import prisma from "@/lib/prisma";
-import { requireAuth } from "@/lib/session";
-import { requireCsrf } from "@/lib/csrf";
+import { resolveInsideDocumentsRoot } from "@/lib/pathSafety";
+import { requireAdmin, requireAuth } from "@/lib/session";
 
 // Sources the Files page doesn't show. Paperless documents and old vision-OCR
 // uploads now live in the document library; any leftover rows are only
@@ -68,13 +69,20 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    // TODO: Re-enable CSRF once frontend is updated to send tokens
-    // await requireCsrf(req);
-    await requireAuth(req);
+    // Re-indexing reads the file from disk: admin only, and only inside the
+    // documents folder.
+    await requireAdmin(req);
     const { filePath } = await req.json();
 
-    if (!filePath) {
+    if (!filePath || typeof filePath !== "string") {
       return NextResponse.json({ error: "Missing filePath" }, { status: 400 });
+    }
+
+    if (!resolveInsideDocumentsRoot(filePath)) {
+      return NextResponse.json(
+        { error: "Path is outside the documents folder" },
+        { status: 400 },
+      );
     }
 
     await indexFile(filePath);
@@ -83,6 +91,9 @@ export async function POST(req: NextRequest) {
     if (error instanceof Error) {
       if (error.message === "Unauthorized") {
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+      }
+      if (error.message.startsWith("Forbidden")) {
+        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
     }
     console.error("Error re-indexing file:", error);
@@ -95,8 +106,6 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    // TODO: Re-enable CSRF once frontend is updated to send tokens
-    // await requireCsrf(req);
     const session = await requireAuth(req);
     const { searchParams } = new URL(req.url);
     const filePath = searchParams.get("path");
@@ -108,43 +117,47 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    // Check ownership for user-uploaded files
+    // Only files that are actually in the index can be deleted
     const fileRecord = await prisma.indexedFile.findUnique({
       where: { filePath },
       select: { uploadedBy: true, source: true },
     });
 
-    if (fileRecord) {
-      const isAdmin = session.user.role === "admin";
-      const isOwner = fileRecord.uploadedBy === session.user.id;
-      const isUserUpload = fileRecord.source === "uploaded";
+    if (!fileRecord) {
+      return NextResponse.json({ error: "File not found" }, { status: 404 });
+    }
 
-      // Permission check:
-      // - Admins can delete anything
-      // - Users can only delete their own uploads
-      // - Synced/local files require admin
-      if (!isAdmin && (!isUserUpload || !isOwner)) {
-        return NextResponse.json(
-          { error: "Forbidden: You can only delete your own uploaded files" },
-          { status: 403 },
-        );
-      }
+    const isAdmin = session.user.role === "admin";
+    const isOwner = fileRecord.uploadedBy === session.user.id;
+    const isUserUpload = fileRecord.source === "uploaded";
+
+    // Permission check:
+    // - Admins can delete anything
+    // - Users can only delete their own uploads
+    // - Synced/local files require admin
+    if (!isAdmin && (!isUserUpload || !isOwner)) {
+      return NextResponse.json(
+        { error: "Forbidden: You can only delete your own uploaded files" },
+        { status: 403 },
+      );
     }
 
     // Delete from index
     await deleteFileIndex(filePath);
 
     // Old text uploads lived under "File Uploads/" in the vault: remove the
-    // file too, or the next sync would index it again.
-    if (filePath.includes("/File Uploads/")) {
+    // file too, or the next sync would index it again. Only ever unlink
+    // inside the documents folder.
+    const diskPath = resolveInsideDocumentsRoot(filePath);
+    if (diskPath?.includes(`${path.sep}File Uploads${path.sep}`)) {
       try {
-        await fs.unlink(filePath);
-        console.log(`Deleted file from disk: ${filePath}`);
+        await fs.unlink(diskPath);
+        console.log(`Deleted file from disk: ${diskPath}`);
       } catch (err: any) {
         if (err.code === "ENOENT") {
-          console.warn(`File not found on disk: ${filePath}`);
+          console.warn(`File not found on disk: ${diskPath}`);
         } else {
-          console.error(`Error deleting file from disk: ${filePath}`, err);
+          console.error(`Error deleting file from disk: ${diskPath}`, err);
           // We don't fail the request if disk delete fails, but we log it
         }
       }

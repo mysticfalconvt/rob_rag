@@ -14,8 +14,10 @@ const TEXT_EXTS: Record<string, string> = {
   txt: "text/plain",
   csv: "text/csv",
   json: "application/json",
-  html: "text/html",
-  htm: "text/html",
+  // HTML is kept as text: it is indexed for its words and must never be
+  // rendered by the browser (see servePolicy.ts).
+  html: "text/plain",
+  htm: "text/plain",
 };
 
 /**

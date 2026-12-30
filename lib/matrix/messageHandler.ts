@@ -1,6 +1,7 @@
 import { HumanMessage } from "@langchain/core/messages";
 import { type MatrixEvent, type Room, RoomEvent } from "matrix-js-sdk";
 import {
+  isMatrixSenderAuthorized,
   resolveMatrixCapabilities,
   resolveMatrixIdentity,
 } from "../agent/identity";
@@ -219,6 +220,7 @@ async function runMatrixTurn(opts: {
     webIntent,
     allowedCapabilities,
     viewerUserId,
+    matrixSender: sender,
   });
 
   await sendFormattedMessage(
@@ -348,6 +350,15 @@ async function handleMessage(event: MatrixEvent): Promise<void> {
     if (!roomId || !sender || !messageText) return;
     if (sender === client.getUserId()) return; // ignore our own messages
 
+    // Only answer allowed/linked senders (see isMatrixSenderAuthorized).
+    // Everyone else is ignored silently, including commands like #search.
+    if (!(await isMatrixSenderAuthorized(sender))) {
+      console.log(
+        `[Matrix] Ignoring message from unauthorized sender ${sender}`,
+      );
+      return;
+    }
+
     // Ignore message edits (m.replace) — otherwise editing a message would
     // trigger a second, duplicate response.
     const relatesTo = content?.["m.relates_to"];
@@ -377,7 +388,11 @@ async function handleMessage(event: MatrixEvent): Promise<void> {
       return;
     }
 
-    // #search / #research web commands.
+    // #search / #research web commands (only in registered, enabled rooms).
+    const isWebCommand =
+      lowerTrimmed.startsWith("#search ") ||
+      lowerTrimmed.startsWith("#research ");
+    if (isWebCommand && (!room || !room.enabled)) return;
     if (lowerTrimmed.startsWith("#search ")) {
       const q = trimmedMessage.substring(8).trim();
       if (!q) {
