@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { authOrResponse, jsonError } from "@/lib/documents/api";
+import { visibleDocumentWhere } from "@/lib/documents/visibility";
 import { servePolicyFor } from "@/lib/documents/servePolicy";
 import prisma from "@/lib/prisma";
 import { getObjectStream } from "@/lib/storage";
@@ -16,8 +17,8 @@ export async function GET(
   if (auth instanceof NextResponse) return auth;
   const { id } = await params;
 
-  const doc = await prisma.document.findUnique({
-    where: { id },
+  const doc = await prisma.document.findFirst({
+    where: { AND: [{ id }, visibleDocumentWhere(auth.user.id)] },
     select: {
       storageKey: true,
       mimeType: true,

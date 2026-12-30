@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import prisma from "@/lib/prisma";
 import { getPrompts, DEFAULT_PROMPTS } from "@/lib/prompts";
 import { requireAuth, requireAdmin } from "@/lib/session";
@@ -22,7 +23,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    await requireAdmin(req);
+    const session = await requireAdmin(req);
     const body = await req.json();
     const { ragSystemPrompt, noSourcesSystemPrompt, titleGenerationPrompt } =
       body;
@@ -71,6 +72,18 @@ export async function POST(req: NextRequest) {
             ? titleGenerationPrompt
             : undefined,
       },
+    });
+
+    // Keys only, never values (tokens and API keys are in here)
+    await logActivity({
+      userId: session.user.id,
+      action: "settings.update",
+      targetType: "settings",
+      summary: "Changed system prompts",
+      metadata: {
+        keys: Object.keys(body ?? {}).filter((k) => body[k] !== undefined),
+      },
+      req,
     });
 
     return NextResponse.json({

@@ -1,0 +1,92 @@
+/* Capture extras on the Documents page (voice notes, save URL, smart filter).
+   Colors come from the --doc-* variables set on the page. */
+
+.chipRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+  margin: -0.5rem 0 1rem;
+  min-width: 0;
+}
+
+.dateChip {
+  white-space: normal;
+  flex-wrap: wrap;
+}
+
+.dateInput {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.72rem;
+  padding: 0;
+  min-width: 0;
+  max-width: 8.5rem;
+}
+
+.smartLabel {
+  margin-left: 0.3rem;
+}
+
+@media (max-width: 600px) {
+  .smartLabel {
+    display: none;
+  }
+}
+
+.captureRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: center;
+  align-items: center;
+  margin-top: 0.75rem;
+  width: 100%;
+  min-width: 0;
+}
+
+.urlForm {
+  display: flex;
+  gap: 0.4rem;
+  flex: 1 1 320px;
+  max-width: 520px;
+  min-width: 0;
+}
+
+.urlForm input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.recording {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--doc-danger);
+  font-variant-numeric: tabular-nums;
+}
+
+.recDot {
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--doc-danger);
+  animation: pulse 1s ease-in-out infinite alternate;
+}
+
+@keyframes pulse {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .recDot {
+    animation: none;
+  }
+}

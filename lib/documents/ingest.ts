@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import type { Document, Prisma } from "@prisma/client";
+import { logActivity } from "../activity";
 import { enqueueJob } from "../jobs/queue";
 import prisma from "../prisma";
 import { putObject, storageKeys } from "../storage";
 import { PROCESS_JOB } from "./constants";
 import { detectFileType, titleFromFilename } from "./fileTypes";
+import { VISIBILITY_HOUSEHOLD, type Visibility } from "./visibility";
 
 export { PROCESS_JOB };
 
@@ -12,12 +14,25 @@ export interface IngestInput {
   buffer: Buffer;
   filename: string;
   declaredMime?: string;
-  source: "upload" | "camera" | "paperless" | "legacy" | "email" | "folder";
+  source:
+    | "upload"
+    | "camera"
+    | "paperless"
+    | "legacy"
+    | "email"
+    | "folder"
+    | "matrix"
+    | "voice"
+    | "web";
   sourceRef?: string;
   title?: string;
   capturedAt?: Date | null;
   importedAt?: Date;
   uploadedById?: string | null;
+  /** "private": only the owner sees it. Default "household". */
+  visibility?: Visibility;
+  /** Owner (defaults to the uploader). */
+  ownerUserId?: string | null;
   /** Always run vision OCR, ignoring PDF text layers. */
   forceOcr?: boolean;
   /** Bulk import: queue behind documents people add interactively. */
@@ -26,6 +41,8 @@ export interface IngestInput {
   extra?: Partial<
     Pick<Prisma.DocumentUncheckedCreateInput, "notes" | "asn" | "customFields">
   >;
+  /** Accept audio files (voice notes; transcribed during processing). */
+  allowAudio?: boolean;
   /** Hints passed to metadata extraction (e.g. values from Paperless). */
   hints?: Record<string, string | null | undefined>;
   /**
@@ -50,7 +67,12 @@ export class UnsupportedFileError extends Error {}
 export async function ingestDocument(
   input: IngestInput,
 ): Promise<IngestResult> {
-  const type = detectFileType(input.buffer, input.filename, input.declaredMime);
+  const type = detectFileType(
+    input.buffer,
+    input.filename,
+    input.declaredMime,
+    { allowAudio: input.allowAudio },
+  );
   if (!type) {
     throw new UnsupportedFileError(
       `Unsupported file type: ${input.filename || "unnamed file"}`,
@@ -94,6 +116,8 @@ export async function ingestDocument(
         capturedAt: input.capturedAt ?? null,
         importedAt: input.importedAt ?? new Date(),
         uploadedById: input.uploadedById ?? null,
+        ownerUserId: input.ownerUserId ?? input.uploadedById ?? null,
+        visibility: input.visibility ?? VISIBILITY_HOUSEHOLD,
         status: "pending",
         ...input.extra,
       },
@@ -104,6 +128,19 @@ export async function ingestDocument(
     if (raced) return { document: raced, duplicate: true };
     throw error;
   }
+
+  await logActivity({
+    userId: input.uploadedById ?? null,
+    action: "document.create",
+    targetType: "document",
+    targetId: document.id,
+    summary: `Added "${document.title}" (${input.source})`,
+    metadata: {
+      source: input.source,
+      sourceRef: input.sourceRef ?? null,
+      visibility: document.visibility,
+    },
+  });
 
   await enqueueJob(
     PROCESS_JOB,

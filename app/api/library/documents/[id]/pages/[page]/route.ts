@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { authOrResponse, jsonError } from "@/lib/documents/api";
+import { visibleDocumentWhere } from "@/lib/documents/visibility";
 import prisma from "@/lib/prisma";
 import { getObjectStream } from "@/lib/storage";
 
@@ -12,6 +13,11 @@ export async function GET(
   if (auth instanceof NextResponse) return auth;
   const { id, page } = await params;
 
+  const visible = await prisma.document.findFirst({
+    where: { AND: [{ id }, visibleDocumentWhere(auth.user.id)] },
+    select: { id: true },
+  });
+  if (!visible) return jsonError("Page image not found", 404);
   const row = await prisma.documentPage.findUnique({
     where: {
       documentId_pageNumber: { documentId: id, pageNumber: Number(page) || 0 },

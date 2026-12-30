@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { requireAuth } from "@/lib/session";
+import { logActivity } from "@/lib/activity";
 import prisma from "@/lib/prisma";
 import { CronExpressionParser } from "cron-parser";
 import { config as appConfig } from "@/lib/config";
@@ -119,6 +120,16 @@ export async function PATCH(
       data: updateData,
     });
 
+    await logActivity({
+      userId: session.user.id,
+      action: "task.update",
+      targetType: "task",
+      targetId: id,
+      summary: `Edited scheduled task "${task.name}" (${Object.keys(updateData).join(", ")})`,
+      metadata: { fields: Object.keys(updateData) },
+      req,
+    });
+
     return NextResponse.json({ task });
   } catch (error) {
     if (error instanceof Error && error.message === "Unauthorized") {
@@ -170,6 +181,14 @@ export async function DELETE(
 
     await prisma.scheduledTask.delete({
       where: { id },
+    });
+    await logActivity({
+      userId: session.user.id,
+      action: "task.delete",
+      targetType: "task",
+      targetId: id,
+      summary: `Deleted scheduled task "${existingTask.name}"`,
+      req,
     });
 
     return NextResponse.json({ success: true });

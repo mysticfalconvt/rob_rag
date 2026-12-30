@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { logActivity } from "@/lib/activity";
 import { authOrResponse, jsonError } from "@/lib/documents/api";
 import {
   isInsideVault,
@@ -85,6 +86,14 @@ export async function PATCH(req: NextRequest) {
   await prisma.settings.update({
     where: { id: existing.id },
     data: parsed.data,
+  });
+  await logActivity({
+    userId: auth.user.id,
+    action: "settings.update",
+    targetType: "settings",
+    summary: `Changed library settings: ${Object.keys(parsed.data).join(", ")}`,
+    metadata: { keys: Object.keys(parsed.data) },
+    req,
   });
   return NextResponse.json({ success: true });
 }

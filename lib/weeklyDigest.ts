@@ -4,6 +4,7 @@ import {
   type ReminderEntry,
   todayIn,
 } from "./documents/reminders";
+import { visibleDocumentWhere } from "./documents/visibility";
 import type { HealthCheck } from "./health";
 import prisma from "./prisma";
 
@@ -21,6 +22,8 @@ export interface DigestData {
   /** Most recent first; only a few are shown */
   addedTitles: Array<{ id: string; title: string }>;
   upcoming: ReminderEntry[];
+  /** Unusual bill amounts and missing monthly bills, as Matrix lines */
+  billAnomalies?: string[];
   needsReviewCount: number;
   booksFinished: Array<{
     reader: string;
@@ -72,6 +75,15 @@ export function buildWeeklyDigest(d: DigestData): string {
     );
   }
 
+  // Bill anomalies (only when there are any)
+  if (d.billAnomalies?.length) {
+    const shown = d.billAnomalies.slice(0, MAX_UPCOMING);
+    const more = d.billAnomalies.length - shown.length;
+    sections.push(
+      `💸 **Bills to check:** ${d.billAnomalies.length}\n${shown.join("\n")}${more > 0 ? `\n- …and ${more} more ([bills](${base}/documents/bills))` : ""}`,
+    );
+  }
+
   // Review queue
   sections.push(
     d.needsReviewCount === 0
@@ -109,21 +121,36 @@ export function buildWeeklyDigest(d: DigestData): string {
 
 export async function gatherDigestData(
   now: Date = new Date(),
+  {
+    viewerUserId = null,
+  }: {
+    /** The one person the digest goes to (a DM): their private documents
+     * are included. Otherwise (shared rooms) private documents are skipped. */
+    viewerUserId?: string | null;
+  } = {},
 ): Promise<DigestData> {
   const since = new Date(now.getTime() - 7 * 86_400_000);
   const today = todayIn(undefined, now);
+  const visible = visibleDocumentWhere(viewerUserId);
 
   const [addedCount, addedTitles, upcoming, needsReviewCount, books, problems] =
     await Promise.all([
-      prisma.document.count({ where: { importedAt: { gte: since } } }),
+      prisma.document.count({
+        where: { AND: [{ importedAt: { gte: since } }, visible] },
+      }),
       prisma.document.findMany({
-        where: { importedAt: { gte: since } },
+        where: { AND: [{ importedAt: { gte: since } }, visible] },
         orderBy: { importedAt: "desc" },
         take: MAX_TITLES,
         select: { id: true, title: true },
       }),
-      getUpcomingReminders({ aheadDays: 14, overdueDays: 14 }, today),
-      prisma.document.count({ where: { needsReview: true, status: "ready" } }),
+      getUpcomingReminders(
+        { aheadDays: 14, overdueDays: 14, viewerUserId },
+        today,
+      ),
+      prisma.document.count({
+        where: { AND: [{ needsReview: true, status: "ready" }, visible] },
+      }),
       prisma.goodreadsBook.findMany({
         where: { dateRead: { gte: since, lte: now } },
         orderBy: { dateRead: "asc" },
@@ -133,6 +160,18 @@ export async function gatherDigestData(
         .then(({ runHealthChecks }) => runHealthChecks())
         .then((checks) => checks.filter((c) => c.status !== "ok")),
     ]);
+
+  // Not critical: a failure here must not stop the digest
+  const billAnomalies = await import("./documents/bills")
+    .then(async ({ getBillStats, formatAnomalyLine }) =>
+      (await getBillStats({ recentDays: 14 }, today)).anomalies.map((a) =>
+        formatAnomalyLine(a, process.env.APP_URL ?? null),
+      ),
+    )
+    .catch((error) => {
+      console.warn("[WeeklyDigest] Bill anomalies failed:", error);
+      return [] as string[];
+    });
 
   const byReader = new Map<string, Array<{ title: string; author: string }>>();
   for (const b of books) {
@@ -146,6 +185,7 @@ export async function gatherDigestData(
     addedCount,
     addedTitles,
     upcoming,
+    billAnomalies,
     needsReviewCount,
     booksFinished: [...byReader].map(([reader, list]) => ({
       reader,

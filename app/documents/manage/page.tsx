@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import CaptureSettingsSection from "@/components/documents/CaptureSettingsSection";
 import ExportLibrarySection from "@/components/documents/ExportLibrarySection";
 import {
   EmailImportSection,
   WatchFolderSection,
 } from "@/components/documents/LibraryIngestSettings";
+import OcrCompareSection from "@/components/documents/OcrCompareSection";
 import {
   fetchJson,
   type LibraryDocument,
@@ -219,7 +221,11 @@ function PeopleSection({
           <tbody>
             {people.map((p) => (
               <tr key={p.id}>
-                <td>{p.name}</td>
+                <td>
+                  <Link href={`/people/${p.id}`} title="Timeline">
+                    {p.name}
+                  </Link>
+                </td>
                 <td>{p.aliases.join(", ")}</td>
                 <td>{p.relationship}</td>
                 <td>{p.user ? p.user.name || p.user.email : ""}</td>
@@ -1341,6 +1347,7 @@ export default function ManageDocumentsPage() {
       {isAdmin && settings && (
         <SettingsSection settings={settings} onChange={loadSettings} />
       )}
+      {isAdmin && <CaptureSettingsSection />}
       {isAdmin && <WatchFolderSection />}
       {isAdmin && <EmailImportSection />}
       {isAdmin && <PaperlessSection />}
@@ -1349,6 +1356,7 @@ export default function ManageDocumentsPage() {
       <TagCleanupSection />
       <DuplicatesSection />
       {isAdmin && <LearningSection />}
+      {isAdmin && <OcrCompareSection />}
       <JobsSection />
       {vocab && (
         <CorrespondentsSection

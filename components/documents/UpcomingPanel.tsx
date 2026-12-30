@@ -8,7 +8,7 @@ import up from "./UpcomingPanel.module.css";
 
 interface UpcomingItem {
   documentId: string;
-  kind: "due" | "expires";
+  kind: "due" | "expires" | "warranty";
   date: string;
   daysUntil: number;
   state: "overdue" | "today" | "upcoming";
@@ -16,6 +16,7 @@ interface UpcomingItem {
   correspondent: string | null;
   amount: number | null;
   currency: string | null;
+  product?: string | null;
 }
 
 const COLLAPSED_COUNT = 5;
@@ -50,6 +51,9 @@ function KindBadge({ item }: { item: UpcomingItem }) {
       </span>
     );
   }
+  if (item.kind === "warranty") {
+    return <span className={`${up.kind} ${up.kindExpires}`}>Warranty</span>;
+  }
   return item.kind === "due" ? (
     <span className={`${up.kind} ${up.kindDue}`}>Due</span>
   ) : (
@@ -68,7 +72,7 @@ export default function UpcomingPanel() {
   const [error, setError] = useState<string | null>(null);
   const [lastAction, setLastAction] = useState<{
     item: UpcomingItem;
-    status: "done" | "dismissed";
+    status: "done" | "dismissed" | "paid";
   } | null>(null);
 
   const load = useCallback(async () => {
@@ -120,6 +124,32 @@ export default function UpcomingPanel() {
     }
   };
 
+  /** Bills: record the payment on the document (also stops reminders) */
+  const setPaid = async (item: UpcomingItem, paid: boolean) => {
+    setBusyKey(keyOf(item));
+    setError(null);
+    try {
+      await fetchJson(`/api/library/documents/${item.documentId}/fields`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paid }),
+      });
+      if (paid) {
+        setItems(
+          (prev) => prev?.filter((i) => keyOf(i) !== keyOf(item)) ?? prev,
+        );
+        setLastAction({ item, status: "paid" });
+      } else {
+        setLastAction(null);
+        await load();
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed");
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
   if (!items || (items.length === 0 && !lastAction)) return null;
 
   const shown = expanded ? items : items.slice(0, COLLAPSED_COUNT);
@@ -160,6 +190,9 @@ export default function UpcomingPanel() {
                     {item.title}
                   </Link>
                   <div className={up.meta}>
+                    {item.kind === "warranty" && item.product && (
+                      <>{item.product} · </>
+                    )}
                     {item.correspondent && <>{item.correspondent} · </>}
                     {amount && (
                       <>
@@ -170,6 +203,17 @@ export default function UpcomingPanel() {
                   </div>
                 </div>
                 <div className={up.actions}>
+                  {item.kind === "due" && (
+                    <button
+                      type="button"
+                      className={`${styles.button} ${styles.small}`}
+                      onClick={() => setPaid(item, true)}
+                      disabled={busy}
+                      title="Record the payment (today) and stop reminders"
+                    >
+                      <i className="fas fa-check" /> Mark paid
+                    </button>
+                  )}
                   <button
                     type="button"
                     className={`${styles.button} ${styles.small}`}
@@ -177,11 +221,17 @@ export default function UpcomingPanel() {
                     disabled={busy}
                     title={
                       item.kind === "due"
-                        ? "Paid / handled"
+                        ? "Handled (without recording a payment)"
                         : "Renewed / handled"
                     }
                   >
-                    <i className="fas fa-check" /> Done
+                    {item.kind === "due" ? (
+                      "Done"
+                    ) : (
+                      <>
+                        <i className="fas fa-check" /> Done
+                      </>
+                    )}
                   </button>
                   <button
                     type="button"
@@ -214,12 +264,20 @@ export default function UpcomingPanel() {
           )}
           {lastAction && (
             <span className={styles.muted}>
-              {lastAction.status === "done" ? "Marked done" : "Dismissed"}:{" "}
-              {lastAction.item.title}.{" "}
+              {lastAction.status === "paid"
+                ? "Marked paid"
+                : lastAction.status === "done"
+                  ? "Marked done"
+                  : "Dismissed"}
+              : {lastAction.item.title}.{" "}
               <button
                 type="button"
                 className={up.linkButton}
-                onClick={() => setStatus(lastAction.item, "active")}
+                onClick={() =>
+                  lastAction.status === "paid"
+                    ? setPaid(lastAction.item, false)
+                    : setStatus(lastAction.item, "active")
+                }
               >
                 Undo
               </button>

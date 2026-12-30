@@ -1,4 +1,5 @@
 import type { Prisma } from "@prisma/client";
+import { logActivity } from "../activity";
 import prisma from "../prisma";
 import { ingestDocument } from "./ingest";
 import { loadVocabulary, normalizeName } from "./vocabulary";
@@ -404,5 +405,15 @@ export async function runPaperlessImport(
     }
     await onProgress?.((i + 1) / queue.length);
   }
+  await logActivity({
+    action: "import.paperless",
+    targetType: "import",
+    summary: `Paperless import finished: ${summary.queued} new, ${summary.duplicates} already present, ${summary.errors.length} error(s)`,
+    metadata: {
+      queued: summary.queued,
+      duplicates: summary.duplicates,
+      errors: summary.errors.length,
+    },
+  });
   return summary;
 }

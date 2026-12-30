@@ -1,17 +1,25 @@
+import { Prisma } from "@prisma/client";
 import { config } from "../config";
 import prisma from "../prisma";
 
 /**
  * Due-date and expiration reminders for library documents.
  *
- * Dates come from `customFields.dueDate` / `customFields.expirationDate`
- * (YYYY-MM-DD calendar dates). Per document date, a `DocumentReminder` row
+ * Dates come from `customFields.dueDate` / `customFields.expirationDate` /
+ * `customFields.warrantyUntil` (YYYY-MM-DD calendar dates). A bill with
+ * `customFields.paidAt` set is paid: its due date is never reminded. Per document date, a `DocumentReminder` row
  * records what has been announced and whether the user marked it done or
  * dismissed. The selection logic is pure (see `selectUpcoming` and
  * `selectToNotify`) so it can be tested without a database.
  */
 
-export type ReminderKind = "due" | "expires";
+export type ReminderKind = "due" | "expires" | "warranty";
+
+export const REMINDER_KINDS: readonly ReminderKind[] = [
+  "due",
+  "expires",
+  "warranty",
+];
 export type ReminderState = "overdue" | "today" | "upcoming";
 export type ReminderStage = "upcoming" | "day";
 
@@ -23,6 +31,8 @@ export interface ReminderOptions {
   dueLeadDays: number;
   /** Announce expirations this many days ahead */
   expiryLeadDays: number;
+  /** Announce warranty ends this many days ahead */
+  warrantyLeadDays: number;
   /** Still announce dates that passed up to this many days ago (once) */
   overdueDays: number;
 }
@@ -30,6 +40,7 @@ export interface ReminderOptions {
 export const DEFAULT_REMINDER_OPTIONS: ReminderOptions = {
   dueLeadDays: 7,
   expiryLeadDays: 30,
+  warrantyLeadDays: 30,
   overdueDays: 14,
 };
 
@@ -88,12 +99,18 @@ export function addDays(date: string, days: number): string {
     .slice(0, 10);
 }
 
-function validDate(value: unknown): string | null {
+export function validDate(value: unknown): string | null {
   if (typeof value !== "string" || !DATE_RE.test(value)) return null;
   return Number.isNaN(Date.parse(`${value}T00:00:00Z`)) ? null : value;
 }
 
-/** Dated items (due date, expiration) found in documents' custom fields */
+/** customFields.paidAt holds the date a bill was paid */
+export function isPaid(customFields: unknown): boolean {
+  if (!customFields || typeof customFields !== "object") return false;
+  return validDate((customFields as Record<string, unknown>).paidAt) !== null;
+}
+
+/** Dated items (due date, expiration, warranty end) found in documents' custom fields */
 export function collectDateItems(
   docs: Array<{ id: string; customFields: unknown }>,
 ): DateItem[] {
@@ -105,8 +122,15 @@ export function collectDateItems(
         : {};
     const due = validDate(cf.dueDate);
     const exp = validDate(cf.expirationDate);
-    if (due) items.push({ documentId: doc.id, kind: "due", date: due });
+    const warranty = validDate(cf.warrantyUntil);
+    // A paid bill is done: no due-date reminders
+    if (due && !isPaid(cf)) {
+      items.push({ documentId: doc.id, kind: "due", date: due });
+    }
     if (exp) items.push({ documentId: doc.id, kind: "expires", date: exp });
+    if (warranty) {
+      items.push({ documentId: doc.id, kind: "warranty", date: warranty });
+    }
   }
   return items;
 }
@@ -168,7 +192,11 @@ export function selectToNotify(
     if (rec && rec.status !== "active") continue;
     const daysUntil = daysBetween(today, item.date);
     const lead =
-      item.kind === "due" ? options.dueLeadDays : options.expiryLeadDays;
+      item.kind === "due"
+        ? options.dueLeadDays
+        : item.kind === "warranty"
+          ? options.warrantyLeadDays
+          : options.expiryLeadDays;
     let stage: ReminderStage | null = null;
     if (daysUntil <= 0 && daysUntil >= -options.overdueDays) {
       if (!rec?.notifiedDayAt) stage = "day";
@@ -181,7 +209,7 @@ export function selectToNotify(
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 
-/** Parse the reminders task's `query` JSON ({"dueDays":7,"expiryDays":30,"overdueDays":14}) */
+/** Parse the reminders task's `query` JSON ({"dueDays":7,"expiryDays":30,"warrantyDays":30,"overdueDays":14}) */
 export function parseReminderOptions(
   query: string | null | undefined,
 ): ReminderOptions {
@@ -202,6 +230,10 @@ export function parseReminderOptions(
       raw.expiryDays,
       DEFAULT_REMINDER_OPTIONS.expiryLeadDays,
     ),
+    warrantyLeadDays: num(
+      raw.warrantyDays,
+      DEFAULT_REMINDER_OPTIONS.warrantyLeadDays,
+    ),
     overdueDays: num(raw.overdueDays, DEFAULT_REMINDER_OPTIONS.overdueDays),
   };
 }
@@ -214,6 +246,8 @@ export interface ReminderEntry extends UpcomingItem {
   correspondent: string | null;
   amount: number | null;
   currency: string | null;
+  /** customFields.product (warranty items) */
+  product?: string | null;
 }
 
 export function formatAmount(
@@ -242,8 +276,18 @@ export function formatShortDate(date: string): string {
 }
 
 export function whenLabel(e: Pick<UpcomingItem, "kind" | "daysUntil">): string {
-  const verb = e.kind === "due" ? "Due" : "Expires";
-  const past = e.kind === "due" ? "Was due" : "Expired";
+  const verb =
+    e.kind === "due"
+      ? "Due"
+      : e.kind === "warranty"
+        ? "Warranty ends"
+        : "Expires";
+  const past =
+    e.kind === "due"
+      ? "Was due"
+      : e.kind === "warranty"
+        ? "Warranty ended"
+        : "Expired";
   if (e.daysUntil === 0) return `${verb} today`;
   if (e.daysUntil === 1) return `${verb} tomorrow`;
   if (e.daysUntil > 1) return `${verb} in ${e.daysUntil} days`;
@@ -270,8 +314,11 @@ export function formatEntryLine(
         ? "🟠"
         : e.kind === "due"
           ? "📅"
-          : "⏳";
+          : e.kind === "warranty"
+            ? "🛡️"
+            : "⏳";
   const details = [
+    e.kind === "warranty" ? e.product : null,
     e.correspondent,
     formatAmount(e.amount, e.currency),
     `${whenLabel(e)} (${formatShortDate(e.date)})`,
@@ -299,7 +346,7 @@ export function formatReminderMessage(
     );
   }
   sections.push(
-    "_Mark them done or dismiss them on the Documents page to stop reminders._",
+    "_Open a document to mark a bill paid, or mark items done or dismiss them on the Documents page, to stop reminders._",
   );
   return sections.join("\n\n");
 }
@@ -307,8 +354,17 @@ export function formatReminderMessage(
 // ---------------------------------------------------------------------------
 // Database access
 
-/** Ready, non-duplicate library documents with a due or expiration date */
-async function loadDateItems(): Promise<DateItem[]> {
+/**
+ * Ready, non-duplicate library documents with a due or expiration date.
+ * Private documents only for their owner (`viewerUserId`); with no viewer
+ * (shared rooms) they are skipped entirely.
+ */
+async function loadDateItems(
+  viewerUserId: string | null = null,
+): Promise<DateItem[]> {
+  const visible = viewerUserId
+    ? Prisma.sql`(visibility <> 'private' OR "ownerUserId" = ${viewerUserId})`
+    : Prisma.sql`visibility <> 'private'`;
   const rows = await prisma.$queryRaw<
     Array<{ id: string; customFields: unknown }>
   >`
@@ -316,9 +372,11 @@ async function loadDateItems(): Promise<DateItem[]> {
     FROM "Document"
     WHERE status = 'ready'
       AND ("duplicateStatus" IS NULL OR "duplicateStatus" <> 'suspected')
+      AND ${visible}
       AND (
         "customFields"->>'dueDate' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
         OR "customFields"->>'expirationDate' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+        OR "customFields"->>'warrantyUntil' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
       )
   `;
   return collectDateItems(rows);
@@ -367,6 +425,7 @@ export async function hydrate<T extends UpcomingItem>(
         correspondent: doc.correspondent?.name ?? null,
         amount,
         currency: typeof cf.currency === "string" ? cf.currency : null,
+        product: typeof cf.product === "string" ? cf.product : null,
       },
     ];
   });
@@ -377,10 +436,16 @@ export async function getUpcomingReminders(
   {
     aheadDays = 60,
     overdueDays = 60,
-  }: { aheadDays?: number; overdueDays?: number } = {},
+    viewerUserId = null,
+  }: {
+    aheadDays?: number;
+    overdueDays?: number;
+    /** Whose private documents to include (none by default) */
+    viewerUserId?: string | null;
+  } = {},
   today: string = todayIn(),
 ): Promise<ReminderEntry[]> {
-  const items = await loadDateItems();
+  const items = await loadDateItems(viewerUserId);
   const records = await loadRecords(items);
   return hydrate(
     selectUpcoming(items, records, today, { aheadDays, overdueDays }),
@@ -398,16 +463,19 @@ export async function runDocumentReminders(
     today = todayIn(),
     appUrl = process.env.APP_URL ?? null,
     now = new Date(),
+    viewerUserId = null,
   }: {
     today?: string;
     appUrl?: string | null;
     now?: Date;
+    /** The one person the message goes to (a DM), whose private documents may be included */
+    viewerUserId?: string | null;
   } = {},
 ): Promise<{
   message: string | null;
   entries: Array<ReminderEntry & { stage: ReminderStage }>;
 }> {
-  const items = await loadDateItems();
+  const items = await loadDateItems(viewerUserId);
   const records = await loadRecords(items);
   const entries = await hydrate(selectToNotify(items, records, today, options));
   const message = formatReminderMessage(entries, appUrl);

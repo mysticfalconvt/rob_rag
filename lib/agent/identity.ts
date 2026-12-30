@@ -37,14 +37,20 @@ function toProfile(user: {
 export async function resolveMatrixIdentity(
   sender: string,
   displayName: string,
-): Promise<{ userId: string; userProfile: AgentUserProfile }> {
+): Promise<{
+  userId: string;
+  userProfile: AgentUserProfile;
+  /** True only for an account explicitly linked to this MXID: the only case
+   * where the sender is known to be that person (private documents). */
+  linked?: boolean;
+}> {
   // 1. Explicit link
   const linked = await prisma.authUser.findUnique({
     where: { matrixUserId: sender },
     select: USER_SELECT,
   });
   if (linked) {
-    return { userId: linked.id, userProfile: toProfile(linked) };
+    return { userId: linked.id, userProfile: toProfile(linked), linked: true };
   }
 
   // 2. Allowed users -> owner/admin profile

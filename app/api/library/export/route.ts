@@ -1,9 +1,11 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { authOrResponse, jsonError } from "@/lib/documents/api";
 import {
   libraryMetadataJson,
   openStorageObject,
 } from "@/lib/documents/collectionStore";
+import { visibleDocumentWhere } from "@/lib/documents/visibility";
 import {
   buildCsv,
   exportDocumentSelect,
@@ -22,13 +24,19 @@ export const dynamic = "force-dynamic";
  * documents/ plus metadata.csv and metadata.json (full metadata including
  * page texts, notes, fieldStatus and customFields). Streams.
  * summary=1 returns { count, totalBytes } for the confirmation step.
+ *
+ * Other people's private documents are left out, even for the admin: private
+ * means private to its owner. (The database backups still hold everything.)
+ * The admin's own private documents are included.
  */
 export async function GET(req: NextRequest) {
   const auth = await authOrResponse(req, { admin: true });
   if (auth instanceof NextResponse) return auth;
 
+  const where = visibleDocumentWhere(auth.user.id);
   if (req.nextUrl.searchParams.get("summary") === "1") {
     const agg = await prisma.document.aggregate({
+      where,
       _count: { _all: true },
       _sum: { sizeBytes: true },
     });
@@ -42,6 +50,7 @@ export async function GET(req: NextRequest) {
   }
 
   const docs = await prisma.document.findMany({
+    where,
     select: exportDocumentSelect,
     orderBy: [
       { documentDate: { sort: "asc", nulls: "last" } },
@@ -55,9 +64,20 @@ export async function GET(req: NextRequest) {
     openObject: openStorageObject,
     extras: [
       { path: "metadata.csv", content: buildCsv(entries) },
-      { path: "metadata.json", content: () => libraryMetadataJson(files) },
+      {
+        path: "metadata.json",
+        content: () => libraryMetadataJson(files, where),
+      },
     ],
     signal: req.signal,
+  });
+  await logActivity({
+    userId: auth.user.id,
+    action: "export.library",
+    targetType: "export",
+    summary: `Exported the library (${entries.length} documents)`,
+    metadata: { count: entries.length },
+    req,
   });
   const today = new Date().toISOString().slice(0, 10);
   return zipResponse(stream, `RobRAG library ${today}.zip`);

@@ -1,4 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { authOrResponse, jsonError } from "@/lib/documents/api";
 import { personSchema } from "@/lib/documents/schemas";
 import prisma from "@/lib/prisma";
@@ -29,6 +30,23 @@ export async function PATCH(req: NextRequest, { params }: Params) {
           : {}),
       },
     });
+    const linkChanged = parsed.data.userId !== undefined;
+    await logActivity({
+      userId: auth.user.id,
+      action: linkChanged ? "person.link" : "person.update",
+      targetType: "person",
+      targetId: id,
+      summary: linkChanged
+        ? person.userId
+          ? `Linked ${person.name} to an account`
+          : `Unlinked ${person.name} from their account`
+        : `Updated ${person.name} (${Object.keys(parsed.data).join(", ")})`,
+      metadata: {
+        fields: Object.keys(parsed.data),
+        ...(linkChanged ? { linkedUserId: person.userId } : {}),
+      },
+      req,
+    });
     return NextResponse.json(person);
   } catch {
     return jsonError("Could not update person", 400);
@@ -40,6 +58,18 @@ export async function DELETE(req: NextRequest, { params }: Params) {
   const auth = await authOrResponse(req);
   if (auth instanceof NextResponse) return auth;
   const { id } = await params;
-  await prisma.person.delete({ where: { id } }).catch(() => null);
+  const removed = await prisma.person
+    .delete({ where: { id } })
+    .catch(() => null);
+  if (removed) {
+    await logActivity({
+      userId: auth.user.id,
+      action: "person.delete",
+      targetType: "person",
+      targetId: id,
+      summary: `Removed ${removed.name} from the household`,
+      req,
+    });
+  }
   return NextResponse.json({ success: true });
 }

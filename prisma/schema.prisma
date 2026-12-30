@@ -215,6 +215,12 @@ model Settings {
   watchFolderMoveImported Boolean   @default(true) // Move imported files into an "Imported" subfolder
   watchFolderLastRun      DateTime?
   watchFolderLastResult   Json?
+  // Photos/files sent to the Matrix bot by linked household users go to the library
+  matrixDocumentImport    Boolean   @default(true)
+  // Voice notes: OpenAI-compatible /v1/audio/transcriptions (e.g. a local whisper server).
+  // Empty base URL hides the feature.
+  transcriptionBaseUrl    String?
+  transcriptionModel      String?
   createdAt               DateTime  @default(now())
   updatedAt               DateTime  @updatedAt
 }
@@ -577,7 +583,7 @@ model Document {
   statusMessage    String?
   ocrMethod        String? // text_layer | vision | mixed | plain_text
   ocrModel         String?
-  source           String // upload | camera | paperless | legacy | email | folder
+  source           String // upload | camera | paperless | legacy | email | folder | matrix | voice | web
   sourceRef        String? // Reference in the source system, e.g. "paperless:123"
   documentDate     DateTime? @db.Date // Date written on the document
   dateConfidence   String? // high | medium | low
@@ -591,6 +597,11 @@ model Document {
   fieldStatus      Json? // Per-field "suggested" | "confirmed", e.g. { title: "confirmed" }
   needsReview      Boolean   @default(true)
   uploadedById     String?
+  /// "household" (everyone signed in) | "private" (only ownerUserId, admins included)
+  visibility       String    @default("household")
+  /// Owner of a private document: the uploader by default. Plain id (no FK) so
+  /// a removed account leaves the document private rather than exposed.
+  ownerUserId      String?
   duplicateOfId    String? // Suspected near-duplicate of this document
   duplicateScore   Float?
   duplicateStatus  String? // suspected | dismissed
@@ -608,6 +619,8 @@ model Document {
   people        DocumentPerson[]
   reminders     DocumentReminder[]
   chunks        DocumentChunk[]
+  relationsFrom DocumentRelation[]      @relation("DocumentRelationFrom")
+  relationsTo   DocumentRelation[]      @relation("DocumentRelationTo")
 
   @@unique([source, sourceRef])
   @@index([status])
@@ -617,6 +630,7 @@ model Document {
   @@index([needsReview])
   @@index([importedAt])
   @@index([duplicateStatus])
+  @@index([visibility, ownerUserId])
 }
 
 model DocumentPage {
@@ -781,4 +795,53 @@ model DocumentCollection {
   updatedAt   DateTime @updatedAt
 
   @@index([createdAt])
+}
+
+/// A user-made link between two documents. Direction matters:
+///   renews     from = the renewal, to = the older document it replaces
+///   supersedes from = the newer version, to = the superseded one
+///   manual     from = the manual, to = the product document (receipt, invoice)
+///   related    no particular direction
+/// A document that is the `to` of a renews/supersedes link is "superseded".
+model DocumentRelation {
+  id          String   @id @default(uuid())
+  fromId      String
+  toId        String
+  kind        String // renews | supersedes | manual | related
+  createdById String? // AuthUser id (no FK, like collections)
+  createdAt   DateTime @default(now())
+  from        Document @relation("DocumentRelationFrom", fields: [fromId], references: [id], onDelete: Cascade)
+  to          Document @relation("DocumentRelationTo", fields: [toId], references: [id], onDelete: Cascade)
+
+  @@unique([fromId, toId, kind])
+  @@index([toId])
+}
+
+/// Activity log: who did what (append-only; entries older than a year are pruned daily)
+model AuditLog {
+  id         String   @id @default(uuid())
+  at         DateTime @default(now())
+  userId     String? // AuthUser id; null for background jobs
+  action     String // e.g. document.upload, document.edit, settings.update
+  targetType String? // document | collection | settings | user | person | task | export | import
+  targetId   String?
+  summary    String
+  metadata   Json?
+  ip         String?
+
+  @@index([at])
+  @@index([userId, at])
+  @@index([action, at])
+  @@index([targetType, targetId, at])
+}
+
+// "What should I read next?" results, cached per reader per day
+model BookSuggestionCache {
+  id              String   @id @default(uuid())
+  goodreadsUserId String
+  day             String // YYYY-MM-DD
+  suggestions     Json
+  createdAt       DateTime @default(now())
+
+  @@unique([goodreadsUserId, day])
 }

@@ -109,6 +109,7 @@ export const CAPABILITY_GROUPS: CapabilityGroup[] = [
     description:
       "Books and reading history. Also governs book content in knowledge-base search.",
     prefixes: ["search_goodreads_"],
+    tools: ["suggest_books"],
     ragSources: ["goodreads"],
   },
   {

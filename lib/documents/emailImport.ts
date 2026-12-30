@@ -1,4 +1,5 @@
 import type { EmailAccount, Prisma } from "@prisma/client";
+import { logActivity } from "../activity";
 import { createEmailProvider } from "../email";
 import type {
   EmailAccountData,
@@ -318,6 +319,15 @@ export async function runEmailImport(
       continue;
     }
     results.push(await runEmailImportForAccount(account, factory));
+  }
+  if (results.length) {
+    const imported = results.reduce((n, r) => n + r.imported, 0);
+    await logActivity({
+      action: "import.email",
+      targetType: "import",
+      summary: `Email import checked ${results.length} account(s): ${imported} document(s) imported`,
+      metadata: { accounts: results.length, imported },
+    });
   }
   return { accounts: results };
 }

@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
+import { logActivity } from "@/lib/activity";
 import { authOrResponse, jsonError } from "@/lib/documents/api";
 import {
   PAPERLESS_IMPORT_JOB,
@@ -56,6 +57,17 @@ export async function POST(req: NextRequest) {
   const job = await enqueueJob(PAPERLESS_IMPORT_JOB, parsed.data, {
     dedupeKey: PAPERLESS_IMPORT_JOB,
     maxAttempts: 1,
+  });
+  await logActivity({
+    userId: auth.user.id,
+    action: "import.paperless",
+    targetType: "import",
+    summary: "Started a Paperless import",
+    metadata: {
+      limit: parsed.data.limit ?? null,
+      ids: parsed.data.ids?.length ?? null,
+    },
+    req,
   });
   return NextResponse.json({ success: true, jobId: job.id });
 }

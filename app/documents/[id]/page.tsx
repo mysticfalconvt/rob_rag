@@ -3,6 +3,15 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import DocumentMoneyPanel from "@/components/documents/DocumentMoneyPanel";
+import DocumentRelations, {
+  SupersededBanner,
+} from "@/components/documents/DocumentRelations";
+import {
+  DocumentHistory,
+  PrivacyPanel,
+  PrivateBadge,
+} from "@/components/documents/DocumentPrivacy";
 import PageTextView, {
   pageAnchorId,
 } from "@/components/documents/PageTextView";
@@ -410,7 +419,9 @@ export default function DocumentDetailPage() {
           <Link href="/documents" className={styles.buttonGhost}>
             <i className="fas fa-arrow-left" /> Documents
           </Link>
-          <h1>{doc.title}</h1>
+          <h1>
+            {doc.title} <PrivateBadge visibility={doc.visibility} />
+          </h1>
           <div className={styles.muted}>
             {[
               doc.documentType?.name,
@@ -547,6 +558,7 @@ export default function DocumentDetailPage() {
           </span>
         </div>
       )}
+      <SupersededBanner documentId={doc.id} />
       {doc.status === "ready" && doc.needsReview && (
         <div className={`${styles.banner} ${styles.bannerWarn}`}>
           <i className="fas fa-clipboard-check" />
@@ -680,6 +692,16 @@ export default function DocumentDetailPage() {
                   />
                 ))}
             </div>
+          )}
+          {viewMode === "text" && doc.mimeType.startsWith("audio/") && (
+            // Voice note: play the recording above its transcript
+            // biome-ignore lint/a11y/useMediaCaption: the transcript is shown below
+            <audio
+              controls
+              preload="none"
+              src={doc.fileUrl}
+              style={{ width: "100%", maxWidth: 480, margin: "0.5rem 0" }}
+            />
           )}
           {viewMode === "text" && (
             <PageTextView
@@ -911,6 +933,9 @@ export default function DocumentDetailPage() {
             </div>
           </div>
 
+          <DocumentMoneyPanel doc={doc} onChange={() => load()} />
+          <DocumentRelations documentId={doc.id} />
+
           <div className={styles.panel}>
             <h2>File</h2>
             <dl className={styles.meta}>
@@ -975,6 +1000,25 @@ export default function DocumentDetailPage() {
                 </>
               )}
             </dl>
+          </div>
+
+          <div className={styles.panel}>
+            <h2>Who can see it</h2>
+            <PrivacyPanel
+              documentId={doc.id}
+              visibility={doc.visibility ?? "household"}
+              canChange={Boolean(doc.canChangeVisibility)}
+              ownerName={doc.owner?.name ?? null}
+              onChanged={() => load()}
+            />
+          </div>
+
+          <div className={styles.panel}>
+            <h2>History</h2>
+            <DocumentHistory
+              documentId={doc.id}
+              refreshKey={`${doc.visibility}|${doc.processedAt}|${doc.needsReview}|${doc.title}`}
+            />
           </div>
         </div>
       </div>

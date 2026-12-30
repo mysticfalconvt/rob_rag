@@ -10,8 +10,19 @@ import {
 import { collectionWhere } from "@/lib/documents/collectionStore";
 import { enhanceDocumentPhoto } from "@/lib/documents/enhance";
 import { readCapturedAt } from "@/lib/documents/extract";
-import { detectFileType } from "@/lib/documents/fileTypes";
+import { detectAudioType, detectFileType } from "@/lib/documents/fileTypes";
 import { ingestDocument, UnsupportedFileError } from "@/lib/documents/ingest";
+import { notSupersededWhere } from "@/lib/documents/relations";
+import {
+  canSeeDocument,
+  VISIBILITY_HOUSEHOLD,
+  VISIBILITY_PRIVATE,
+  visibleDocumentWhere,
+} from "@/lib/documents/visibility";
+import {
+  ingestVoiceNote,
+  TranscriptionNotConfiguredError,
+} from "@/lib/documents/voice";
 import prisma from "@/lib/prisma";
 import { isStorageConfigured } from "@/lib/storage";
 
@@ -21,8 +32,10 @@ const MAX_FILE_BYTES = 100 * 1024 * 1024;
  * GET /api/library/documents
  * Query: q, type, correspondent, person, tag (ids), from, to (YYYY-MM-DD),
  * status, review=1, mine=1 (for the signed-in user's household person),
+ * visibility=private (only the signed-in user's private documents),
  * sort=date|imported|title, order=asc|desc, page, limit,
- * collection (id of a smart collection; combined with the other filters)
+ * collection (id of a smart collection; combined with the other filters),
+ * hideSuperseded=1 (leave out documents a newer version renews/supersedes)
  */
 export async function GET(req: NextRequest) {
   const auth = await authOrResponse(req);
@@ -54,6 +67,11 @@ export async function GET(req: NextRequest) {
   if (p.get("person")) {
     and.push({ people: { some: { personId: p.get("person") as string } } });
   }
+  // Other people's private documents are never listed (admins included)
+  and.push(visibleDocumentWhere(auth.user.id));
+  if (p.get("visibility") === "private") {
+    and.push({ visibility: VISIBILITY_PRIVATE });
+  }
   if (p.get("mine") === "1") {
     and.push({ people: { some: { person: { userId: auth.user.id } } } });
   }
@@ -76,6 +94,7 @@ export async function GET(req: NextRequest) {
     if (!collection) return jsonError("Collection not found", 404);
     and.push(collection.where);
   }
+  if (p.get("hideSuperseded") === "1") and.push(notSupersededWhere(auth.user.id));
   if (and.length) where.AND = and;
 
   const order = p.get("order") === "asc" ? "asc" : "desc";
@@ -119,6 +138,7 @@ export async function GET(req: NextRequest) {
  *   enhance   "1" (camera only) to clean up photos: orient, crop to the page,
  *             contrast, sharpen (lib/documents/enhance.ts). Falls back to the
  *             original photo if that fails.
+ *   visibility "private" to keep the documents to yourself (default household)
  */
 export async function POST(req: NextRequest) {
   const auth = await authOrResponse(req);
@@ -139,6 +159,20 @@ export async function POST(req: NextRequest) {
   if (files.length === 0) return jsonError("No files uploaded");
 
   const source = form.get("source") === "camera" ? "camera" : "upload";
+  const visibility =
+    form.get("visibility") === VISIBILITY_PRIVATE
+      ? VISIBILITY_PRIVATE
+      : VISIBILITY_HOUSEHOLD;
+  // Same bytes as someone else's private document: say so without its details
+  const shown = (document: {
+    id: string;
+    title: string;
+    visibility: string;
+    ownerUserId: string | null;
+  }) =>
+    canSeeDocument(document, auth.user.id)
+      ? { id: document.id, title: document.title }
+      : { title: "a private document of another household member" };
   const capturedAtRaw = form.get("capturedAt");
   const capturedAt =
     typeof capturedAtRaw === "string" &&
@@ -217,13 +251,13 @@ export async function POST(req: NextRequest) {
         source,
         capturedAt: firstCaptured ?? new Date(),
         uploadedById: auth.user.id,
+        visibility,
         // The pages are photos, never trust a text layer
         forceOcr: true,
       });
       results.push({
         filename: `${buffers.length} images`,
-        id: document.id,
-        title: document.title,
+        ...shown(document),
         duplicate,
       });
     } catch (error) {
@@ -235,28 +269,42 @@ export async function POST(req: NextRequest) {
   } else {
     for (const [i, b] of buffers.entries()) {
       try {
-        const { document, duplicate } = await ingestDocument({
-          buffer: b.buffer,
-          filename: b.name,
-          declaredMime: b.type,
-          source,
-          capturedAt:
-            capturedAt ??
-            exifCaptured[i] ??
-            (source === "camera" ? new Date() : null),
-          uploadedById: auth.user.id,
-        });
+        // Audio files become voice notes when transcription is configured
+        const audio =
+          !detectFileType(b.buffer, b.name, b.type) &&
+          detectAudioType(b.buffer, b.name.split(".").pop()?.toLowerCase());
+        const { document, duplicate } = audio
+          ? await ingestVoiceNote({
+              buffer: b.buffer,
+              filename: b.name,
+              mimeType: b.type,
+              uploadedById: auth.user.id,
+              recordedAt: capturedAt,
+              visibility,
+            })
+          : await ingestDocument({
+              buffer: b.buffer,
+              filename: b.name,
+              declaredMime: b.type,
+              source,
+              capturedAt:
+                capturedAt ??
+                exifCaptured[i] ??
+                (source === "camera" ? new Date() : null),
+              uploadedById: auth.user.id,
+              visibility,
+            });
         results.push({
           filename: b.name,
-          id: document.id,
-          title: document.title,
+          ...shown(document),
           duplicate,
         });
       } catch (error) {
         results.push({
           filename: b.name,
           error:
-            error instanceof UnsupportedFileError
+            error instanceof UnsupportedFileError ||
+            error instanceof TranscriptionNotConfiguredError
               ? error.message
               : `Upload failed: ${error instanceof Error ? error.message : error}`,
         });

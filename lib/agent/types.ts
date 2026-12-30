@@ -75,6 +75,13 @@ export interface RunAgentInput {
   allowedCapabilities?: string[] | null;
 
   /**
+   * Whose private documents this turn may see (lib/viewer.ts). Defaults to
+   * `userId` for the web channel and to nobody (household documents only) for
+   * Matrix and scheduled runs, whose replies can land in shared rooms.
+   */
+  viewerUserId?: string | null;
+
+  /**
    * Explicit web intent from the `#search` / `#research` commands. Rather than a
    * bespoke pre-pass, this nudges the agent to call the corresponding web tool.
    * (There is no general "web on/off" toggle — the agent decides when to search

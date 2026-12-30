@@ -5,6 +5,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CollectionsBar, {
   type DocumentCollectionItem,
 } from "@/components/documents/CollectionsBar";
+import {
+  ActiveFilterChips,
+  type ActiveFilters,
+  SmartFilterButton,
+} from "@/components/documents/SmartFilter";
 import TextPreview from "@/components/documents/TextPreview";
 import {
   fetchJson,
@@ -17,6 +22,7 @@ import UpcomingPanel from "@/components/documents/UpcomingPanel";
 import UploadPanel from "@/components/documents/UploadPanel";
 import ZipDownloadButton from "@/components/documents/ZipDownloadButton";
 import type { CollectionFilter } from "@/lib/documents/collections";
+import type { NlFilterResult } from "@/lib/documents/nlFilter";
 import styles from "./documents.module.css";
 
 type View = "all" | "review";
@@ -62,7 +68,12 @@ function DocumentCard({ doc }: { doc: LibraryDocument }) {
         )}
       </div>
       <div className={styles.cardBody}>
-        <div className={styles.cardTitle}>{doc.title}</div>
+        <div className={styles.cardTitle}>
+          {doc.visibility === "private" && (
+            <i className="fas fa-lock" title="Private: only you can see it" />
+          )}{" "}
+          {doc.title}
+        </div>
         <div className={styles.muted}>
           {[doc.correspondent?.name, formatDate(doc.documentDate)]
             .filter(Boolean)
@@ -138,6 +149,9 @@ function ReviewItem({
       </Link>
       <div>
         <Link href={`/documents/${doc.id}`} className={styles.cardTitle}>
+          {doc.visibility === "private" && (
+            <i className="fas fa-lock" title="Private" />
+          )}{" "}
           {doc.title}
         </Link>
         {doc.summary && <div className={styles.muted}>{doc.summary}</div>}
@@ -204,10 +218,15 @@ export default function DocumentsPage() {
   const [correspondent, setCorrespondent] = useState("");
   const [person, setPerson] = useState("");
   const [mine, setMine] = useState(false);
+  const [hideSuperseded, setHideSuperseded] = useState(false);
   const [me, setMe] = useState<{ person: { name: string } | null } | null>(
     null,
   );
   const [tag, setTag] = useState("");
+  // Document date range (set by the smart filter or ?from=&to=)
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [smartNote, setSmartNote] = useState<string | null>(null);
   const [collection, setCollection] = useState<Pick<
     DocumentCollectionItem,
     "id" | "name" | "filter"
@@ -229,6 +248,8 @@ export default function DocumentsPage() {
     if (p.get("person")) setPerson(p.get("person") as string);
     if (p.get("tag")) setTag(p.get("tag") as string);
     if (p.get("q")) setQ(p.get("q") as string);
+    if (p.get("from")) setFrom(p.get("from") as string);
+    if (p.get("to")) setTo(p.get("to") as string);
     if (p.get("collection")) {
       setCollection({
         id: p.get("collection") as string,
@@ -238,6 +259,7 @@ export default function DocumentsPage() {
     }
     if (p.get("review") === "1") setView("review");
     if (p.get("mine") === "1") setMine(true);
+    if (p.get("hideSuperseded") === "1") setHideSuperseded(true);
     fetchJson<{ person: { name: string } | null }>("/api/me")
       .then(setMe)
       .catch(() => {});
@@ -260,8 +282,11 @@ export default function DocumentsPage() {
     person,
     mine,
     tag,
+    from,
+    to,
     collection?.id,
     sort,
+    hideSuperseded,
   ]);
 
   // The filters alone (shared by the list, zip export and collections)
@@ -273,9 +298,21 @@ export default function DocumentsPage() {
     if (person) p.set("person", person);
     if (mine) p.set("mine", "1");
     if (tag) p.append("tag", tag);
+    if (from) p.set("from", from);
+    if (to) p.set("to", to);
     if (collection) p.set("collection", collection.id);
     return p.toString();
-  }, [debouncedQ, type, correspondent, person, mine, tag, collection]);
+  }, [
+    debouncedQ,
+    type,
+    correspondent,
+    person,
+    mine,
+    tag,
+    from,
+    to,
+    collection,
+  ]);
 
   // "Save as collection": the active collection's filter refined by the
   // dropdowns and search
@@ -288,8 +325,10 @@ export default function DocumentsPage() {
       ...(correspondent ? { correspondents: [correspondent] } : {}),
       ...(person ? { people: [person] } : {}),
       ...(tag ? { tags: [...new Set([...(base.tags ?? []), tag])] } : {}),
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
     };
-  }, [collection, debouncedQ, type, correspondent, person, tag]);
+  }, [collection, debouncedQ, type, correspondent, person, tag, from, to]);
 
   const query = useMemo(() => {
     const p = new URLSearchParams(filterQuery);
@@ -301,8 +340,9 @@ export default function DocumentsPage() {
     p.set("order", sort === "title" ? "asc" : "desc");
     p.set("page", String(page));
     p.set("limit", String(PAGE_SIZE));
+    if (hideSuperseded) p.set("hideSuperseded", "1");
     return p.toString();
-  }, [filterQuery, view, sort, page]);
+  }, [filterQuery, view, sort, page, hideSuperseded]);
 
   const load = useCallback(async () => {
     try {
@@ -355,8 +395,60 @@ export default function DocumentsPage() {
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
   const hasFilters = Boolean(
-    q || type || correspondent || person || mine || tag || collection,
+    q ||
+      type ||
+      correspondent ||
+      person ||
+      mine ||
+      tag ||
+      from ||
+      to ||
+      collection,
   );
+
+  const activeFilters: ActiveFilters = {
+    q,
+    type,
+    correspondent,
+    person,
+    tag,
+    from,
+    to,
+  };
+  const setActiveFilters = (patch: Partial<ActiveFilters>) => {
+    if (patch.q !== undefined) setQ(patch.q);
+    if (patch.type !== undefined) setType(patch.type);
+    if (patch.correspondent !== undefined) {
+      setCorrespondent(patch.correspondent);
+    }
+    if (patch.person !== undefined) setPerson(patch.person);
+    if (patch.tag !== undefined) setTag(patch.tag);
+    if (patch.from !== undefined) setFrom(patch.from);
+    if (patch.to !== undefined) setTo(patch.to);
+  };
+  // Smart filter: replace the filters with what was understood
+  const applySmart = (r: NlFilterResult) => {
+    const f = r.filters;
+    setActiveFilters({
+      q: f.q ?? "",
+      type: f.type ?? "",
+      correspondent: f.correspondent ?? "",
+      person: f.person ?? "",
+      tag: f.tags[0] ?? "",
+      from: f.from ?? "",
+      to: f.to ?? "",
+    });
+    const understood = Boolean(
+      f.type || f.correspondent || f.person || f.tags.length || f.from || f.to,
+    );
+    setSmartNote(
+      understood
+        ? r.method === "fallback"
+          ? "✨ Filters (quick match; the model was unavailable):"
+          : "✨ Filters:"
+        : "✨ No filters recognized; searching the text instead.",
+    );
+  };
   const noPerson = me !== null && !me.person;
 
   return (
@@ -364,6 +456,12 @@ export default function DocumentsPage() {
       <div className={styles.header}>
         <h1>Documents</h1>
         <div className={styles.headerActions}>
+          <Link href="/documents/bills" className={styles.button}>
+            <i className="fas fa-file-invoice-dollar" /> Bills
+          </Link>
+          <Link href="/documents/tax" className={styles.button}>
+            <i className="fas fa-clipboard-list" /> Tax checklist
+          </Link>
           <Link href="/documents/manage" className={styles.button}>
             <i className="fas fa-sliders-h" /> Manage
           </Link>
@@ -401,9 +499,25 @@ export default function DocumentsPage() {
         activeId={collection?.id ?? null}
         onSelect={(c) => setCollection(c)}
         currentFilter={currentFilter}
-        canSave={Boolean(debouncedQ || type || correspondent || person || tag)}
+        canSave={Boolean(
+          debouncedQ || type || correspondent || person || tag || from || to,
+        )}
         refreshKey={data?.total}
       />
+
+      {collection?.filter?.preset === "tax" && (
+        <div className={styles.banner}>
+          <i className="fas fa-clipboard-list" />
+          <span>
+            Which forms are still missing compared with last year?{" "}
+            <Link
+              href={`/documents/tax?year=${collection.filter.year ?? new Date().getFullYear() + (collection.filter.relativeYear ?? -1)}`}
+            >
+              Open the tax checklist
+            </Link>
+          </span>
+        </div>
+      )}
 
       <div className={styles.filters}>
         <button
@@ -419,12 +533,22 @@ export default function DocumentsPage() {
         >
           <i className="fas fa-user" /> Mine
         </button>
+        <button
+          type="button"
+          className={`${styles.tagOption} ${hideSuperseded ? styles.tagOptionOn : ""}`}
+          aria-pressed={hideSuperseded}
+          onClick={() => setHideSuperseded((h) => !h)}
+          title="Hide older versions that a renewal or newer document replaces"
+        >
+          <i className="fas fa-history" /> Hide superseded
+        </button>
         <input
           className={`${styles.input} ${styles.search}`}
           placeholder="Search title, text, sender…"
           value={q}
           onChange={(e) => setQ(e.target.value)}
         />
+        <SmartFilterButton query={q} onApply={applySmart} />
         <select
           className={styles.select}
           value={type}
@@ -465,6 +589,15 @@ export default function DocumentsPage() {
             </option>
           ))}
         </select>
+        {person && (
+          <Link
+            href={`/people/${person}`}
+            className={styles.buttonGhost}
+            title="Their documents on a timeline"
+          >
+            <i className="fas fa-stream" /> Timeline
+          </Link>
+        )}
         <select
           className={styles.select}
           value={tag}
@@ -499,6 +632,9 @@ export default function DocumentsPage() {
               setPerson("");
               setMine(false);
               setTag("");
+              setFrom("");
+              setTo("");
+              setSmartNote(null);
               setCollection(null);
             }}
           >
@@ -513,6 +649,13 @@ export default function DocumentsPage() {
           />
         )}
       </div>
+
+      <ActiveFilterChips
+        filters={activeFilters}
+        vocab={vocab}
+        onChange={setActiveFilters}
+        note={smartNote}
+      />
 
       {error && (
         <div className={`${styles.banner} ${styles.bannerError}`}>{error}</div>

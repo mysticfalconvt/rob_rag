@@ -15,6 +15,7 @@ import { runAgent } from "../agent/runAgent";
 import { getFastChatModel } from "../ai";
 import prisma from "../prisma";
 import { matrixClient } from "./client";
+import { handleMatrixMediaEvent, isMatrixMediaMessage } from "./documentImport";
 import { sendFormattedMessage } from "./sender";
 
 /**
@@ -166,10 +167,14 @@ async function runMatrixTurn(opts: {
     fullThreadHistory,
   } = opts;
 
-  const { userId, userProfile } = await resolveMatrixIdentity(
+  const { userId, userProfile, linked } = await resolveMatrixIdentity(
     sender,
     displayName,
   );
+  // Private documents only in a direct chat with a sender whose account is
+  // explicitly linked; never in shared rooms (others would read the reply),
+  // never via the "allowed users act as admin" fallback.
+  const viewerUserId = linked && isDirectRoom(roomId) ? userId : null;
   const allowedCapabilities = await resolveMatrixCapabilities(sender);
   const conversationId = await resolveConversation({
     channel: "matrix",
@@ -214,6 +219,7 @@ async function runMatrixTurn(opts: {
     sourceFilter: useRag ? undefined : "none",
     webIntent,
     allowedCapabilities,
+    viewerUserId,
     matrixSender: sender,
   });
 
@@ -491,6 +497,16 @@ async function handleMessage(event: MatrixEvent): Promise<void> {
   }
 }
 
+/** A room with just the bot and one person (a DM). */
+function isDirectRoom(roomId: string): boolean {
+  try {
+    const room = matrixClient.getClient()?.getRoom(roomId);
+    return !!room && room.getJoinedMemberCount() <= 2;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Get user display name from Matrix
  */
@@ -605,6 +621,11 @@ export function initializeMessageHandler(): void {
     async (event: MatrixEvent, _room: Room | undefined) => {
       if (event.getType() !== "m.room.message") return;
       const content = event.getContent();
+      // Photos and files from household members go to the document library
+      if (isMatrixMediaMessage(content)) {
+        await handleMatrixMediaEvent(event);
+        return;
+      }
       if (content.msgtype !== "m.text") return;
       await handleMessage(event);
     },

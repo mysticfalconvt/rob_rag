@@ -1,0 +1,79 @@
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-bottom: 1.25rem;
+}
+
+.year {
+  margin: 1.5rem 0 0.5rem;
+  font-size: 1.15rem;
+  font-weight: 700;
+  position: sticky;
+  top: 0;
+  background: var(--background);
+  padding: 0.25rem 0;
+  z-index: 1;
+}
+
+.line {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 1.25rem;
+  border-left: 2px solid var(--doc-border);
+  margin-left: 0.9rem;
+}
+
+.item {
+  position: relative;
+  padding: 0.35rem 0 0.85rem 1rem;
+  min-width: 0;
+}
+
+.dot {
+  position: absolute;
+  left: -2.25rem;
+  top: 0.3rem;
+  width: 1.9rem;
+  height: 1.9rem;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--doc-surface-2);
+  border: 2px solid var(--doc-border);
+  color: var(--doc-accent);
+  font-size: 0.8rem;
+}
+
+.dotBook {
+  color: var(--doc-ok);
+}
+
+.dotEvent {
+  color: var(--doc-warn);
+}
+
+.date {
+  font-size: 0.75rem;
+  color: var(--doc-muted);
+}
+
+.title {
+  display: block;
+  font-weight: 600;
+  font-size: 0.92rem;
+  color: inherit;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+a.title:hover {
+  text-decoration: underline;
+}
+
+.sub {
+  font-size: 0.8rem;
+  color: var(--doc-muted);
+  overflow-wrap: anywhere;
+}
