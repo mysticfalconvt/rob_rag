@@ -641,3 +641,63 @@
 .ok {
   color: var(--doc-ok);
 }
+
+/* Page-style preview for documents without a page image */
+.textPreview {
+  position: absolute;
+  inset: 0;
+  padding: 0.9rem 0.85rem;
+  background: #f3f1ec;
+  color: #3a3a3a;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 0.62rem;
+  line-height: 1.45;
+  text-align: left;
+  overflow: hidden;
+}
+
+.textPreview::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 35%;
+  background: linear-gradient(to bottom, rgba(243, 241, 236, 0), #f3f1ec);
+}
+
+.textPreview p {
+  margin: 0 0 0.35rem;
+}
+
+.textPreviewHeading {
+  font-weight: 700;
+  font-size: 0.8rem;
+  line-height: 1.25;
+  margin-bottom: 0.5rem;
+  color: #222;
+}
+
+.textPreviewBadge {
+  position: absolute;
+  right: 0.5rem;
+  bottom: 0.5rem;
+  z-index: 1;
+  font-family: var(--font-geist-sans, sans-serif);
+  font-size: 0.6rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 0.1rem 0.35rem;
+  border-radius: 3px;
+  background: #4a5568;
+  color: #fff;
+}
+
+.reviewItem .textPreview {
+  font-size: 0.4rem;
+  padding: 0.5rem;
+}
+
+.reviewItem .textPreviewHeading {
+  font-size: 0.5rem;
+}
