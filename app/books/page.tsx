@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import BookSuggestions from "@/components/books/BookSuggestions";
 import ReadingStats from "@/components/books/ReadingStats";
+import YearCardDialog from "@/components/books/YearCardDialog";
 import { fetchJson, formatDate } from "@/components/documents/types";
 import { useAuth } from "@/hooks/useAuth";
 import docStyles from "../documents/documents.module.css";
@@ -241,6 +242,7 @@ export default function BooksPage() {
   const [data, setData] = useState<BooksResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Book | null>(null);
+  const [yearCardOpen, setYearCardOpen] = useState(false);
 
   // Open on the signed-in person's own shelves; ?user= (or "all"), ?view=stats
   // and ?book=<id> (chat citations) override
@@ -358,15 +360,27 @@ export default function BooksPage() {
     <div className={docStyles.page}>
       <div className={docStyles.header}>
         <h1>Books</h1>
-        {isAdmin && (
-          <a
-            href="/config?tab=integrations"
-            className={docStyles.button}
-            title="Goodreads sync and CSV import"
-          >
-            <i className="fas fa-sync" /> Goodreads settings
-          </a>
-        )}
+        <div className={docStyles.headerActions}>
+          {facets && facets.users.length > 0 && (
+            <button
+              type="button"
+              className={docStyles.button}
+              onClick={() => setYearCardOpen(true)}
+              title="Make a shareable image of a year of reading"
+            >
+              <i className="fas fa-images" /> Year in books
+            </button>
+          )}
+          {isAdmin && (
+            <a
+              href="/config?tab=integrations"
+              className={docStyles.button}
+              title="Goodreads sync and CSV import"
+            >
+              <i className="fas fa-sync" /> Goodreads settings
+            </a>
+          )}
+        </div>
       </div>
 
       {facets && (
@@ -613,6 +627,13 @@ export default function BooksPage() {
       )}
 
       {selected && <BookDialog book={selected} onClose={closeBook} />}
+      {yearCardOpen && facets && (
+        <YearCardDialog
+          readers={facets.users}
+          initialReader={user || myReaderId}
+          onClose={() => setYearCardOpen(false)}
+        />
+      )}
     </div>
   );
 }
