@@ -245,6 +245,14 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
 
   // 7. Build the LangChain message list.
   const langchainMessages: BaseMessage[] = [new SystemMessage(systemPrompt)];
+  // Single-document chat ("Chat about this document")
+  if (typeof documentPath === "string" && documentPath.trim()) {
+    langchainMessages.push(
+      new SystemMessage(
+        "The user is asking about one specific document. Before answering, call the knowledge-base search tool to read it (searches are limited to that document), and answer from its contents. Say so if the document doesn't contain the answer.",
+      ),
+    );
+  }
   if (summary) {
     langchainMessages.push(
       new SystemMessage(`Previous conversation summary:\n${summary}`),

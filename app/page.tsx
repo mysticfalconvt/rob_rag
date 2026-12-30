@@ -17,10 +17,27 @@ function ChatPageContent() {
   const searchParams = useSearchParams();
   const conversationId = searchParams.get("conversation");
   const documentPath = searchParams.get("document");
-  const documentDisplayName = documentPath
+  const fallbackDocumentName = documentPath
     ? decodeURIComponent(documentPath).split("/").filter(Boolean).pop() ||
       "document"
     : null;
+  // Library documents ("document://<id>"): show the title, link back to it
+  const libraryDocumentId = documentPath?.startsWith("document://")
+    ? documentPath.slice("document://".length)
+    : null;
+  const [libraryDocumentTitle, setLibraryDocumentTitle] = useState<
+    string | null
+  >(null);
+  useEffect(() => {
+    if (!libraryDocumentId) return;
+    fetch(`/api/library/documents/${libraryDocumentId}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setLibraryDocumentTitle(d?.title ?? null))
+      .catch(() => {});
+  }, [libraryDocumentId]);
+  const documentDisplayName = libraryDocumentId
+    ? (libraryDocumentTitle ?? "document")
+    : fallbackDocumentName;
 
   const {
     messages,
@@ -91,7 +108,8 @@ function ChatPageContent() {
   // { decision: "none" } when auto-triage is off or nothing qualifies. Guarded
   // to run at most once per (conversation, message-count).
   useEffect(() => {
-    if (isLoading || !currentConversationId || !sentThisSessionRef.current) return;
+    if (isLoading || !currentConversationId || !sentThisSessionRef.current)
+      return;
     const last = messages[messages.length - 1];
     if (!last || last.role !== "assistant" || !last.content?.trim()) return;
 
@@ -220,7 +238,13 @@ function ChatPageContent() {
         <div className={styles.documentBanner}>
           <span className={styles.documentBannerText}>
             <i className="fas fa-file-alt"></i> Chatting about:{" "}
-            {documentDisplayName}
+            {libraryDocumentId ? (
+              <a href={`/documents/${libraryDocumentId}`}>
+                {documentDisplayName}
+              </a>
+            ) : (
+              documentDisplayName
+            )}
           </span>
           <a
             href="/"
