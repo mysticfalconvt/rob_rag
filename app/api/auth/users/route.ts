@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/session";
 import { createUser } from "@/lib/auth";
+import { logActivity } from "@/lib/activity";
 import prisma from "@/lib/prisma";
 
 // GET /api/auth/users - List all users (admin only)
@@ -112,6 +113,14 @@ export async function POST(req: NextRequest) {
       name,
       role,
       createdBy: session.user.id,
+    });
+    await logActivity({
+      userId: session.user.id,
+      action: "user.create",
+      targetType: "user",
+      targetId: user.id,
+      summary: `Created account ${user.email} (${user.role})`,
+      req,
     });
 
     return NextResponse.json({

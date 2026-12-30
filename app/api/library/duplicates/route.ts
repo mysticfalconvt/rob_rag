@@ -5,6 +5,7 @@ import {
   serializeDocument,
 } from "@/lib/documents/api";
 import { DEDUPE_SCAN_JOB } from "@/lib/documents/duplicates";
+import { visibleDocumentWhere } from "@/lib/documents/visibility";
 import { enqueueJob } from "@/lib/jobs/queue";
 import prisma from "@/lib/prisma";
 
@@ -13,7 +14,15 @@ export async function GET(req: NextRequest) {
   const auth = await authOrResponse(req);
   if (auth instanceof NextResponse) return auth;
   const docs = await prisma.document.findMany({
-    where: { duplicateStatus: "suspected", duplicateOfId: { not: null } },
+    where: {
+      duplicateStatus: "suspected",
+      duplicateOfId: { not: null },
+      // Both sides must be visible to the viewer
+      AND: [
+        visibleDocumentWhere(auth.user.id),
+        { duplicateOf: visibleDocumentWhere(auth.user.id) },
+      ],
+    },
     orderBy: { duplicateScore: "desc" },
     include: {
       ...documentListInclude,

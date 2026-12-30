@@ -2,6 +2,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { authOrResponse, jsonError } from "@/lib/documents/api";
 import { REOCR_PAGES_JOB } from "@/lib/documents/constants";
+import { visibleDocumentWhere } from "@/lib/documents/visibility";
 import { enqueueJob } from "@/lib/jobs/queue";
 import prisma from "@/lib/prisma";
 
@@ -28,8 +29,8 @@ export async function POST(
   const parsed = bodySchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return jsonError(parsed.error.message);
 
-  const doc = await prisma.document.findUnique({
-    where: { id },
+  const doc = await prisma.document.findFirst({
+    where: { AND: [{ id }, visibleDocumentWhere(auth.user.id)] },
     select: { id: true, status: true, mimeType: true },
   });
   if (!doc) return jsonError("Document not found", 404);

@@ -1,6 +1,8 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { authOrResponse, jsonError } from "@/lib/documents/api";
 import { personSchema } from "@/lib/documents/schemas";
+import { visibleDocumentWhere } from "@/lib/documents/visibility";
 import prisma from "@/lib/prisma";
 
 /** GET /api/library/people — household members (with or without a login). */
@@ -11,7 +13,13 @@ export async function GET(req: NextRequest) {
     orderBy: { name: "asc" },
     include: {
       user: { select: { id: true, name: true, email: true } },
-      _count: { select: { documents: true } },
+      _count: {
+        select: {
+          documents: {
+            where: { document: visibleDocumentWhere(auth.user.id) },
+          },
+        },
+      },
     },
   });
   return NextResponse.json(
@@ -39,6 +47,14 @@ export async function POST(req: NextRequest) {
         ...rest,
         aliases: [...new Set((aliases ?? []).map((a) => a.trim()))],
       },
+    });
+    await logActivity({
+      userId: auth.user.id,
+      action: person.userId ? "person.link" : "person.create",
+      targetType: "person",
+      targetId: person.id,
+      summary: `Added ${person.name} to the household${person.userId ? " (linked to an account)" : ""}`,
+      req,
     });
     return NextResponse.json(person);
   } catch {

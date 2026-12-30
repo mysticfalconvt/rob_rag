@@ -2,6 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { enqueueJob } from "../jobs/queue";
 import prisma from "../prisma";
 import { INDEX_JOB } from "./constants";
+import { VISIBILITY_HOUSEHOLD } from "./visibility";
 import { normalizeName } from "./vocabulary";
 
 /**
@@ -75,7 +76,10 @@ export async function getCorrespondentProfile(
   correspondentId: string,
 ): Promise<CorrespondentProfile> {
   const docs = await prisma.document.findMany({
-    where: { correspondentId },
+    // Private documents don't teach the tagger: a profile is applied to
+    // everyone's documents and would hint at what they contain (e.g. who a
+    // private letter from this sender was for).
+    where: { correspondentId, visibility: VISIBILITY_HOUSEHOLD },
     orderBy: { importedAt: "desc" },
     take: PROFILE_DOCS,
     select: {

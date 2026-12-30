@@ -105,6 +105,8 @@ export function serializeDocument(doc: any) {
     customFields: doc.customFields,
     fieldStatus: doc.fieldStatus,
     needsReview: doc.needsReview,
+    visibility: doc.visibility ?? "household",
+    ownerUserId: doc.ownerUserId ?? null,
     duplicateOfId: doc.duplicateOfId ?? null,
     duplicateStatus: doc.duplicateStatus ?? null,
     ocrMethod: doc.ocrMethod,

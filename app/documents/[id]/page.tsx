@@ -3,6 +3,11 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  DocumentHistory,
+  PrivacyPanel,
+  PrivateBadge,
+} from "@/components/documents/DocumentPrivacy";
 import PageTextView, {
   pageAnchorId,
 } from "@/components/documents/PageTextView";
@@ -381,7 +386,9 @@ export default function DocumentDetailPage() {
           <Link href="/documents" className={styles.buttonGhost}>
             <i className="fas fa-arrow-left" /> Documents
           </Link>
-          <h1>{doc.title}</h1>
+          <h1>
+            {doc.title} <PrivateBadge visibility={doc.visibility} />
+          </h1>
           <div className={styles.muted}>
             {[
               doc.documentType?.name,
@@ -895,6 +902,25 @@ export default function DocumentDetailPage() {
                 </>
               )}
             </dl>
+          </div>
+
+          <div className={styles.panel}>
+            <h2>Who can see it</h2>
+            <PrivacyPanel
+              documentId={doc.id}
+              visibility={doc.visibility ?? "household"}
+              canChange={Boolean(doc.canChangeVisibility)}
+              ownerName={doc.owner?.name ?? null}
+              onChanged={() => load()}
+            />
+          </div>
+
+          <div className={styles.panel}>
+            <h2>History</h2>
+            <DocumentHistory
+              documentId={doc.id}
+              refreshKey={`${doc.visibility}|${doc.processedAt}|${doc.needsReview}|${doc.title}`}
+            />
           </div>
         </div>
       </div>

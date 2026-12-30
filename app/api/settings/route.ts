@@ -1,4 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
+import { logActivity } from "@/lib/activity";
 import { config } from "@/lib/config";
 import prisma from "@/lib/prisma";
 import { requireAdmin, requireAuth } from "@/lib/session";
@@ -80,7 +81,8 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     // Only admins can modify global settings
-    await requireAdmin(req);
+    const session = await requireAdmin(req);
+    const body = await req.json();
     const {
       embeddingModel,
       chatModel,
@@ -104,7 +106,7 @@ export async function POST(req: NextRequest) {
       weatherEnabled,
       weatherDefaultLocation,
       weatherUnits,
-    } = await req.json();
+    } = body;
 
     // Validate Paperless URL if provided
     if (paperlessUrl) {
@@ -274,6 +276,18 @@ export async function POST(req: NextRequest) {
         },
       });
     }
+
+    // Keys only, never values (tokens and API keys are in here)
+    await logActivity({
+      userId: session.user.id,
+      action: "settings.update",
+      targetType: "settings",
+      summary: "Changed app settings",
+      metadata: {
+        keys: Object.keys(body ?? {}).filter((k) => body[k] !== undefined),
+      },
+      req,
+    });
 
     return NextResponse.json({
       embeddingModel: settings.embeddingModel,

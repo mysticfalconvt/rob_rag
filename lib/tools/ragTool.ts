@@ -1,6 +1,7 @@
 import { DynamicStructuredTool } from "@langchain/core/tools";
 import { z } from "zod";
 import { rephraseQuestionIfNeeded } from "../contextBuilder";
+import { visibleDocumentWhere } from "../documents/visibility";
 import { readFileContent } from "../files";
 import {
   retrieveAdditionalContext,
@@ -209,8 +210,9 @@ async function searchLibraryDocument(
   onEmbeddingMetrics?: (metrics: LLMCallMetrics) => void | Promise<void>,
 ): Promise<string> {
   const id = documentPath.slice(LIBRARY_DOCUMENT_PREFIX.length);
-  const doc = await prisma.document.findUnique({
-    where: { id },
+  const doc = await prisma.document.findFirst({
+    // Someone else's private document reads as missing
+    where: { AND: [{ id }, visibleDocumentWhere()] },
     include: {
       documentType: true,
       correspondent: true,

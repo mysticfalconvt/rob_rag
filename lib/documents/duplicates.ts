@@ -1,5 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import prisma from "../prisma";
+import { VISIBILITY_PRIVATE, visibleDocumentWhere } from "./visibility";
 
 /**
  * Near-duplicate detection: the same paper scanned twice, or a document that
@@ -188,6 +189,8 @@ const featureSelect = {
   importedAt: true,
   duplicateOfId: true,
   duplicateStatus: true,
+  visibility: true,
+  ownerUserId: true,
   people: { select: { personId: true } },
 } satisfies Prisma.DocumentSelect;
 
@@ -220,6 +223,12 @@ export async function checkForDuplicate(
   });
   const none = { duplicate: false, score: 0, reason: "", duplicateOfId: null };
   if (!doc) return none;
+  // Never flag a household document as a copy of someone's private one (that
+  // would reveal it); a private document may match household ones or its
+  // owner's other private documents.
+  const visibilityScope = visibleDocumentWhere(
+    doc.visibility === VISIBILITY_PRIVATE ? doc.ownerUserId : null,
+  );
 
   // Same sender, same date or same type: anything else can't pass the rules
   const or: Prisma.DocumentWhereInput[] = [];
@@ -238,6 +247,7 @@ export async function checkForDuplicate(
         // one. Spelled out with an explicit null branch: Prisma's NOT on a
         // nullable column also drops the NULL rows (i.e. every unflagged doc).
         { OR: [{ duplicateOfId: null }, { duplicateOfId: { not: doc.id } }] },
+        visibilityScope,
         ...(options.onlyOlder
           ? [
               {

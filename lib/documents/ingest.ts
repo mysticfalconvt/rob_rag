@@ -1,10 +1,12 @@
 import { createHash } from "node:crypto";
 import type { Document, Prisma } from "@prisma/client";
+import { logActivity } from "../activity";
 import { enqueueJob } from "../jobs/queue";
 import prisma from "../prisma";
 import { putObject, storageKeys } from "../storage";
 import { PROCESS_JOB } from "./constants";
 import { detectFileType, titleFromFilename } from "./fileTypes";
+import { VISIBILITY_HOUSEHOLD, type Visibility } from "./visibility";
 
 export { PROCESS_JOB };
 
@@ -18,6 +20,10 @@ export interface IngestInput {
   capturedAt?: Date | null;
   importedAt?: Date;
   uploadedById?: string | null;
+  /** "private": only the owner sees it. Default "household". */
+  visibility?: Visibility;
+  /** Owner (defaults to the uploader). */
+  ownerUserId?: string | null;
   /** Always run vision OCR, ignoring PDF text layers. */
   forceOcr?: boolean;
   /** Bulk import: queue behind documents people add interactively. */
@@ -94,6 +100,8 @@ export async function ingestDocument(
         capturedAt: input.capturedAt ?? null,
         importedAt: input.importedAt ?? new Date(),
         uploadedById: input.uploadedById ?? null,
+        ownerUserId: input.ownerUserId ?? input.uploadedById ?? null,
+        visibility: input.visibility ?? VISIBILITY_HOUSEHOLD,
         status: "pending",
         ...input.extra,
       },
@@ -104,6 +112,19 @@ export async function ingestDocument(
     if (raced) return { document: raced, duplicate: true };
     throw error;
   }
+
+  await logActivity({
+    userId: input.uploadedById ?? null,
+    action: "document.create",
+    targetType: "document",
+    targetId: document.id,
+    summary: `Added "${document.title}" (${input.source})`,
+    metadata: {
+      source: input.source,
+      sourceRef: input.sourceRef ?? null,
+      visibility: document.visibility,
+    },
+  });
 
   await enqueueJob(
     PROCESS_JOB,

@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { config } from "../config";
 import prisma from "../prisma";
 
@@ -307,8 +308,17 @@ export function formatReminderMessage(
 // ---------------------------------------------------------------------------
 // Database access
 
-/** Ready, non-duplicate library documents with a due or expiration date */
-async function loadDateItems(): Promise<DateItem[]> {
+/**
+ * Ready, non-duplicate library documents with a due or expiration date.
+ * Private documents only for their owner (`viewerUserId`); with no viewer
+ * (shared rooms) they are skipped entirely.
+ */
+async function loadDateItems(
+  viewerUserId: string | null = null,
+): Promise<DateItem[]> {
+  const visible = viewerUserId
+    ? Prisma.sql`(visibility <> 'private' OR "ownerUserId" = ${viewerUserId})`
+    : Prisma.sql`visibility <> 'private'`;
   const rows = await prisma.$queryRaw<
     Array<{ id: string; customFields: unknown }>
   >`
@@ -316,6 +326,7 @@ async function loadDateItems(): Promise<DateItem[]> {
     FROM "Document"
     WHERE status = 'ready'
       AND ("duplicateStatus" IS NULL OR "duplicateStatus" <> 'suspected')
+      AND ${visible}
       AND (
         "customFields"->>'dueDate' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
         OR "customFields"->>'expirationDate' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
@@ -377,10 +388,16 @@ export async function getUpcomingReminders(
   {
     aheadDays = 60,
     overdueDays = 60,
-  }: { aheadDays?: number; overdueDays?: number } = {},
+    viewerUserId = null,
+  }: {
+    aheadDays?: number;
+    overdueDays?: number;
+    /** Whose private documents to include (none by default) */
+    viewerUserId?: string | null;
+  } = {},
   today: string = todayIn(),
 ): Promise<ReminderEntry[]> {
-  const items = await loadDateItems();
+  const items = await loadDateItems(viewerUserId);
   const records = await loadRecords(items);
   return hydrate(
     selectUpcoming(items, records, today, { aheadDays, overdueDays }),
@@ -398,16 +415,19 @@ export async function runDocumentReminders(
     today = todayIn(),
     appUrl = process.env.APP_URL ?? null,
     now = new Date(),
+    viewerUserId = null,
   }: {
     today?: string;
     appUrl?: string | null;
     now?: Date;
+    /** The one person the message goes to (a DM), whose private documents may be included */
+    viewerUserId?: string | null;
   } = {},
 ): Promise<{
   message: string | null;
   entries: Array<ReminderEntry & { stage: ReminderStage }>;
 }> {
-  const items = await loadDateItems();
+  const items = await loadDateItems(viewerUserId);
   const records = await loadRecords(items);
   const entries = await hydrate(selectToNotify(items, records, today, options));
   const message = formatReminderMessage(entries, appUrl);

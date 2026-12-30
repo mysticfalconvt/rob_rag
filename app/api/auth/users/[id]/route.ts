@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin, requireAuth } from "@/lib/session";
+import { logActivity } from "@/lib/activity";
 import prisma from "@/lib/prisma";
 
 // PATCH /api/auth/users/[id] - Update user (admin or self)
@@ -53,6 +54,31 @@ export async function PATCH(
       },
     });
 
+    const fields = Object.keys(updateData);
+    if (fields.length) {
+      await logActivity({
+        userId: session.user.id,
+        action: "user.update",
+        targetType: "user",
+        targetId: userId,
+        summary:
+          updateData.role !== undefined || updateData.isActive !== undefined
+            ? `Changed ${user.email}: ${[
+                updateData.role !== undefined ? `role ${user.role}` : null,
+                updateData.isActive !== undefined
+                  ? user.isActive
+                    ? "activated"
+                    : "deactivated"
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(", ")}`
+            : `Updated profile of ${user.email} (${fields.join(", ")})`,
+        metadata: { fields },
+        req,
+      });
+    }
+
     return NextResponse.json({ success: true, user });
   } catch (error) {
     if (error instanceof Error) {
@@ -86,8 +112,17 @@ export async function DELETE(
     }
 
     // Delete user (cascade will handle conversations, files, sessions)
-    await prisma.authUser.delete({
+    const removed = await prisma.authUser.delete({
       where: { id: userId },
+      select: { email: true },
+    });
+    await logActivity({
+      userId: session.user.id,
+      action: "user.delete",
+      targetType: "user",
+      targetId: userId,
+      summary: `Deleted account ${removed.email}`,
+      req,
     });
 
     return NextResponse.json({ success: true });

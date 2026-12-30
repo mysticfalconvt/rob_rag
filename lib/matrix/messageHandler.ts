@@ -165,10 +165,14 @@ async function runMatrixTurn(opts: {
     fullThreadHistory,
   } = opts;
 
-  const { userId, userProfile } = await resolveMatrixIdentity(
+  const { userId, userProfile, linked } = await resolveMatrixIdentity(
     sender,
     displayName,
   );
+  // Private documents only in a direct chat with a sender whose account is
+  // explicitly linked; never in shared rooms (others would read the reply),
+  // never via the "allowed users act as admin" fallback.
+  const viewerUserId = linked && isDirectRoom(roomId) ? userId : null;
   const allowedCapabilities = await resolveMatrixCapabilities(sender);
   const conversationId = await resolveConversation({
     channel: "matrix",
@@ -213,6 +217,7 @@ async function runMatrixTurn(opts: {
     sourceFilter: useRag ? undefined : "none",
     webIntent,
     allowedCapabilities,
+    viewerUserId,
   });
 
   await sendFormattedMessage(
@@ -473,6 +478,16 @@ async function handleMessage(event: MatrixEvent): Promise<void> {
     }
   } catch (error) {
     console.error("[Matrix] Error in handleMessage:", error);
+  }
+}
+
+/** A room with just the bot and one person (a DM). */
+function isDirectRoom(roomId: string): boolean {
+  try {
+    const room = matrixClient.getClient()?.getRoom(roomId);
+    return !!room && room.getJoinedMemberCount() <= 2;
+  } catch {
+    return false;
   }
 }
 

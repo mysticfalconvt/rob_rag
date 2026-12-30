@@ -4,6 +4,7 @@
  * Helper functions for working with pgvector embeddings in PostgreSQL
  */
 
+import { privateChunkFilterSql } from "./documents/visibility";
 import prisma from "./prisma";
 import type { SearchResult } from "./retrieval";
 
@@ -95,6 +96,9 @@ function buildSourceWhereClause(
       conditions.push(`source = ${quote(sourceFilter)}`);
     }
   }
+
+  // Other people's private library documents never reach search results
+  conditions.push(privateChunkFilterSql());
 
   return conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
 }
@@ -381,6 +385,8 @@ export async function hybridSearch(
     conditions.push(`"bookAuthor" ILIKE '%${filters.author}%'`);
   }
 
+  conditions.push(privateChunkFilterSql());
+
   const whereClause =
     conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
 
@@ -528,6 +534,8 @@ export async function countChunks(filters: {
   if (filters.author) {
     conditions.push(`"bookAuthor" ILIKE '%${filters.author}%'`);
   }
+
+  conditions.push(privateChunkFilterSql());
 
   const whereClause =
     conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
