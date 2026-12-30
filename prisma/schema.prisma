@@ -17,6 +17,9 @@ model AuthUser {
   authSubject       String?        @unique
   role              String         @default("user")
   isActive          Boolean        @default(true)
+  /// Set once the account has been matched to a household person (or tried),
+  /// so a link an admin removes is not re-made automatically
+  personAutoLinkTried Boolean @default(false)
   userName          String?
   userBio           String?
   userPreferences   String?
@@ -206,6 +209,12 @@ model Settings {
   householdAddress        String? // Helps the tagger tell who a document is for
   ocrImageMaxEdge         Int       @default(2000) // Long edge (px) of page images sent to the vision model
   ocrAlwaysVision         Boolean   @default(false) // Ignore PDF text layers and always run vision OCR
+  // Watch folder: new files dropped here are imported (lib/documents/watchFolder.ts)
+  watchFolderEnabled      Boolean   @default(false)
+  watchFolderPath         String? // Absolute, or relative to DOCUMENTS_FOLDER_PATH; null = "Scans Inbox"
+  watchFolderMoveImported Boolean   @default(true) // Move imported files into an "Imported" subfolder
+  watchFolderLastRun      DateTime?
+  watchFolderLastResult   Json?
   createdAt               DateTime  @default(now())
   updatedAt               DateTime  @updatedAt
 }
@@ -223,10 +232,13 @@ model GoodreadsUser {
   id               String           @id @default(uuid())
   name             String
   email            String?          @unique
+  /// Household person whose shelves these are (lets the Books page open on "me")
+  personId         String?          @unique
   createdAt        DateTime         @default(now())
   updatedAt        DateTime         @updatedAt
   goodreadsBooks   GoodreadsBook[]
   goodreadsSources GoodreadsSource?
+  person           Person?          @relation(fields: [personId], references: [id], onDelete: SetNull)
 
   @@index([email])
 }
@@ -438,9 +450,21 @@ model EmailAccount {
   lastConnected   DateTime?
   connectionError String?
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  user      AuthUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Document library import ("email in"): attachments of matching messages
+  // become library documents (lib/documents/emailImport.ts)
+  libraryImportEnabled    Boolean   @default(false)
+  libraryImportFolder     String? // Gmail label or IMAP folder, e.g. "RobRAG"
+  libraryImportAlias      String? // Plus-address, e.g. "rob+docs@example.com"
+  libraryImportBody       Boolean   @default(false) // Import the body when there are no attachments
+  libraryImportMark       Boolean   @default(false) // Label (Gmail) / move (IMAP) processed messages
+  libraryImportMarkFolder String?   @default("RobRAG/Imported")
+  libraryImportLastRun    DateTime?
+  libraryImportLastResult Json?
+
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+  user          AuthUser            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  importRecords EmailImportRecord[]
 
   @@unique([userId, email])
   @@index([userId])
@@ -508,6 +532,13 @@ model ScheduledTask {
   @@index([syncSource])
 }
 
+/// Default scheduled tasks that have been created once (by task type), so a
+/// default the user deleted isn't recreated on the next startup.
+model SeededDefaultTask {
+  type      String   @id
+  createdAt DateTime @default(now())
+}
+
 model TaskExecution {
   id          String        @id @default(uuid())
   taskId      String
@@ -546,7 +577,7 @@ model Document {
   statusMessage    String?
   ocrMethod        String? // text_layer | vision | mixed | plain_text
   ocrModel         String?
-  source           String // upload | camera | paperless | legacy | email
+  source           String // upload | camera | paperless | legacy | email | folder
   sourceRef        String? // Reference in the source system, e.g. "paperless:123"
   documentDate     DateTime? @db.Date // Date written on the document
   dateConfidence   String? // high | medium | low
@@ -575,6 +606,7 @@ model Document {
   pages         DocumentPage[]
   tags          DocumentTagAssignment[]
   people        DocumentPerson[]
+  reminders     DocumentReminder[]
   chunks        DocumentChunk[]
 
   @@unique([source, sourceRef])
@@ -611,11 +643,28 @@ model DocumentType {
 }
 
 model Correspondent {
-  id        String     @id @default(uuid())
-  name      String     @unique
-  aliases   String[]   @default([])
-  createdAt DateTime   @default(now())
-  documents Document[]
+  id          String                    @id @default(uuid())
+  name        String                    @unique
+  aliases     String[]                  @default([])
+  createdAt   DateTime                  @default(now())
+  documents   Document[]
+  corrections CorrespondentCorrection[]
+}
+
+/// A user correction of an AI-proposed sender: documents where the tagger
+/// proposed `proposedName` (normalized) were refiled under `correspondentId`.
+/// Used to map the same proposal to the right correspondent next time.
+model CorrespondentCorrection {
+  id              String        @id @default(uuid())
+  proposedName    String
+  correspondentId String
+  count           Int           @default(1)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  correspondent   Correspondent @relation(fields: [correspondentId], references: [id], onDelete: Cascade)
+
+  @@unique([proposedName, correspondentId])
+  @@index([correspondentId])
 }
 
 // Household members, with or without an app account
@@ -630,6 +679,28 @@ model Person {
   updatedAt    DateTime         @updatedAt
   user         AuthUser?        @relation(fields: [userId], references: [id], onDelete: SetNull)
   documents    DocumentPerson[]
+  goodreadsUser GoodreadsUser?
+}
+
+/// Due-date / expiration reminder state for one document date
+/// (customFields.dueDate or customFields.expirationDate). A changed date is a
+/// new row, so it gets reminded again.
+model DocumentReminder {
+  id                 String    @id @default(uuid())
+  documentId         String
+  kind               String // due | expires
+  date               String // YYYY-MM-DD, as in customFields
+  status             String    @default("active") // active | done | dismissed
+  notifiedUpcomingAt DateTime? // Announced as coming up (within the lead time)
+  notifiedDayAt      DateTime? // Announced on the day itself (or once, when overdue)
+  resolvedAt         DateTime?
+  resolvedById       String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  document           Document  @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, kind, date])
+  @@index([status])
 }
 
 model DocumentPerson {
@@ -656,6 +727,27 @@ model DocumentTagAssignment {
 }
 
 // Durable background jobs (survive restarts). Claimed with FOR UPDATE SKIP LOCKED.
+// Email messages already handled by the library email import, so each
+// message (and each attachment) is imported once.
+model EmailImportRecord {
+  id          String   @id @default(uuid())
+  accountId   String
+  messageId   String // Stable id: Gmail message id, or RFC Message-ID for IMAP
+  subject     String?
+  sender      String?
+  status      String // done | error | skipped
+  documentIds String[] @default([])
+  error       String?
+  marked      Boolean  @default(false) // Labeled / moved in the mailbox
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  account EmailAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, messageId])
+  @@index([status])
+}
+
 model Job {
   id          String    @id @default(uuid())
   type        String
@@ -677,4 +769,16 @@ model Job {
   @@index([status, runAfter])
   @@index([type, status])
   @@index([dedupeKey])
+}
+
+// Smart collection: a saved document filter (see lib/documents/collections.ts)
+model DocumentCollection {
+  id          String   @id @default(uuid())
+  name        String
+  filter      Json // CollectionFilter: types, correspondents, people, tags, dates, year, preset, q
+  createdById String? // AuthUser id (no FK: collections are shared by the household)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([createdAt])
 }

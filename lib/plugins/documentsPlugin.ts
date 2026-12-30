@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { generateEmbedding } from "../ai";
 import type {
   DataSourcePlugin,
@@ -8,6 +8,11 @@ import type {
   ToolDefinition,
 } from "../dataSourceRegistry";
 import { DOCUMENT_SOURCE } from "../documents/constants";
+import {
+  matchCorrespondent,
+  matchPerson,
+  normalizeName,
+} from "../documents/vocabulary";
 import prisma from "../prisma";
 import type { SearchResult } from "../retrieval";
 
@@ -56,8 +61,68 @@ function describe(doc: DocRow): string {
   return parts.join(" | ");
 }
 
-function buildWhere(params: QueryParams): Prisma.DocumentWhereInput {
+/**
+ * Household members matching a name: full name, alias ("Kathy" for
+ * Katherine), first name ("Gemma"), or a partial name.
+ */
+export async function resolvePersonIds(name: string): Promise<string[]> {
+  const target = normalizeName(name);
+  if (!target) return [];
+  const people = await prisma.person.findMany({
+    select: { id: true, name: true, aliases: true, relationship: true },
+  });
+  const exact = matchPerson(name, people);
+  if (exact) return [exact.id];
+  const names = (p: (typeof people)[number]) =>
+    [p.name, ...p.aliases].map(normalizeName).filter(Boolean);
+  const byFirst = people.filter((p) =>
+    names(p).some((n) => n.split(" ")[0] === target),
+  );
+  if (byFirst.length) return byFirst.map((p) => p.id);
+  return people
+    .filter((p) =>
+      names(p).some((n) => target.length >= 3 && n.includes(target)),
+    )
+    .map((p) => p.id);
+}
+
+/** Correspondents matching a name (alias, containment, fuzzy). */
+export async function resolveCorrespondentIds(name: string): Promise<string[]> {
+  const target = normalizeName(name);
+  if (!target) return [];
+  const all = await prisma.correspondent.findMany({
+    select: { id: true, name: true, aliases: true },
+  });
+  const ids = new Set<string>();
+  const best = matchCorrespondent(name, all);
+  if (best) ids.add(best.id);
+  for (const c of all) {
+    const names = [c.name, ...c.aliases].map(normalizeName).filter(Boolean);
+    if (
+      names.some(
+        (n) => n.includes(target) || (n.length >= 4 && target.includes(n)),
+      )
+    ) {
+      ids.add(c.id);
+    }
+  }
+  return [...ids];
+}
+
+const dayStart = (value: unknown) =>
+  new Date(`${String(value).slice(0, 10)}T00:00:00Z`);
+
+/**
+ * Turn tool filters into a Prisma filter. People and correspondents are
+ * resolved against the vocabulary first; `empty` is set when a named
+ * person or sender does not exist (so nothing can match).
+ */
+async function buildWhere(
+  params: QueryParams,
+  options: { keyword?: boolean } = {},
+): Promise<{ where: Prisma.DocumentWhereInput; empty: string | null }> {
   const and: Prisma.DocumentWhereInput[] = [{ status: "ready" }];
+  let empty: string | null = null;
   const ci = (v: string) => ({
     contains: v.trim(),
     mode: "insensitive" as const,
@@ -66,28 +131,17 @@ function buildWhere(params: QueryParams): Prisma.DocumentWhereInput {
     and.push({ documentType: { name: ci(params.documentType) } });
   }
   if (params.correspondent) {
-    and.push({
-      correspondent: {
-        OR: [
-          { name: ci(params.correspondent) },
-          { aliases: { has: params.correspondent.trim() } },
-        ],
-      },
-    });
+    const ids = await resolveCorrespondentIds(String(params.correspondent));
+    if (ids.length === 0)
+      empty = `No sender matches "${params.correspondent}".`;
+    and.push({ correspondentId: { in: ids } });
   }
   if (params.person) {
-    and.push({
-      people: {
-        some: {
-          person: {
-            OR: [
-              { name: ci(params.person) },
-              { aliases: { has: params.person.trim() } },
-            ],
-          },
-        },
-      },
-    });
+    const ids = await resolvePersonIds(String(params.person));
+    if (ids.length === 0) {
+      empty = `No household member matches "${params.person}".`;
+    }
+    and.push({ people: { some: { personId: { in: ids } } } });
   }
   if (params.tag) {
     and.push({ tags: { some: { tag: { name: ci(params.tag) } } } });
@@ -95,27 +149,31 @@ function buildWhere(params: QueryParams): Prisma.DocumentWhereInput {
   if (params.startDate || params.endDate) {
     and.push({
       documentDate: {
-        ...(params.startDate
-          ? {
-              gte: new Date(
-                `${String(params.startDate).slice(0, 10)}T00:00:00Z`,
-              ),
-            }
-          : {}),
-        ...(params.endDate
-          ? {
-              lte: new Date(`${String(params.endDate).slice(0, 10)}T00:00:00Z`),
-            }
-          : {}),
+        ...(params.startDate ? { gte: dayStart(params.startDate) } : {}),
+        ...(params.endDate ? { lte: dayStart(params.endDate) } : {}),
       },
     });
   }
-  return { AND: and };
+  if (options.keyword && typeof params.query === "string") {
+    // Every word must appear in the title, summary or text
+    const words = params.query
+      .split(/\s+/)
+      .map((w) => w.replace(/[^\p{L}\p{N}'-]+/gu, ""))
+      .filter((w) => w.length >= 3)
+      .slice(0, 8);
+    for (const w of words) {
+      and.push({
+        OR: [{ title: ci(w) }, { summary: ci(w) }, { content: ci(w) }],
+      });
+    }
+  }
+  return { where: { AND: and }, empty };
 }
 
 async function searchDocuments(params: QueryParams): Promise<string> {
   const limit = Math.min(Math.max(Number(params.limit) || 10, 1), 50);
-  const where = buildWhere(params);
+  const { where, empty } = await buildWhere(params);
+  if (empty) return `${empty} Count: 0`;
   const query = typeof params.query === "string" ? params.query.trim() : "";
 
   if (!query) {
@@ -254,6 +312,225 @@ async function getDocument(params: QueryParams): Promise<string> {
     .join("\n");
 }
 
+/** customFields.amount as a number ("$1,234.50" strings are accepted). */
+export function parseAmount(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value !== "string") return null;
+  const cleaned = value.replace(/[^0-9.-]/g, "");
+  if (!cleaned) return null;
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : null;
+}
+
+const money = (n: number) =>
+  n.toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+
+const totalsSelect = {
+  id: true,
+  title: true,
+  documentDate: true,
+  customFields: true,
+  correspondent: { select: { name: true } },
+  documentType: { select: { name: true } },
+  people: { select: { person: { select: { name: true } } } },
+} as const;
+
+type TotalsRow = Prisma.DocumentGetPayload<{ select: typeof totalsSelect }>;
+
+interface AmountRow {
+  doc: TotalsRow;
+  amount: number;
+  currency: string;
+}
+
+function stats(rows: AmountRow[]) {
+  const amounts = rows.map((r) => r.amount);
+  const sum = amounts.reduce((a, b) => a + b, 0);
+  return {
+    count: rows.length,
+    sum,
+    min: Math.min(...amounts),
+    max: Math.max(...amounts),
+    avg: sum / rows.length,
+  };
+}
+
+function groupKey(row: AmountRow, groupBy: string): string {
+  const date = row.doc.documentDate?.toISOString().slice(0, 10);
+  switch (groupBy) {
+    case "month":
+      return date ? date.slice(0, 7) : "(no date)";
+    case "year":
+      return date ? date.slice(0, 4) : "(no date)";
+    case "correspondent":
+      return row.doc.correspondent?.name ?? "(unknown sender)";
+    case "documentType":
+      return row.doc.documentType?.name ?? "(no type)";
+    case "person":
+      return (
+        row.doc.people
+          .map((p) => p.person.name)
+          .sort()
+          .join(" & ") || "(nobody)"
+      );
+    default:
+      return "all";
+  }
+}
+
+/** Sum/min/max/average of document amounts matching the filters. */
+async function documentTotals(params: QueryParams): Promise<string> {
+  const { where, empty } = await buildWhere(params, { keyword: true });
+  if (empty) return `${empty} Count: 0`;
+  const listLimit = Math.min(Math.max(Number(params.limit) || 25, 0), 200);
+  const groupBy = String(params.groupBy || "").trim();
+
+  const docs = await prisma.document.findMany({
+    where,
+    select: { ...totalsSelect, duplicateStatus: true },
+    orderBy: [{ documentDate: { sort: "asc", nulls: "last" } }],
+    take: 5000,
+  });
+  if (docs.length === 0) return "No documents match those filters. Count: 0";
+
+  // Suspected copies of another document would be counted twice
+  const copies = docs.filter((d) => d.duplicateStatus === "suspected");
+  const rows: AmountRow[] = [];
+  const noAmount: TotalsRow[] = [];
+  for (const d of docs) {
+    if (d.duplicateStatus === "suspected") continue;
+    const custom = (d.customFields as Record<string, unknown> | null) ?? {};
+    const amount = parseAmount(custom.amount);
+    if (amount === null) {
+      noAmount.push(d);
+      continue;
+    }
+    const currency =
+      typeof custom.currency === "string" && custom.currency.trim()
+        ? custom.currency.trim().toUpperCase()
+        : "USD";
+    rows.push({ doc: d, amount, currency });
+  }
+
+  const lines: string[] = [
+    `ACCURATE TOTALS over ${docs.length} matching document(s); ${rows.length} have an amount.`,
+  ];
+  if (copies.length) {
+    lines.push(
+      `${copies.length} suspected duplicate cop${copies.length === 1 ? "y was" : "ies were"} left out.`,
+    );
+  }
+  const currencies = [...new Set(rows.map((r) => r.currency))];
+  for (const cur of currencies) {
+    const forCur = rows.filter((r) => r.currency === cur);
+    const st = stats(forCur);
+    lines.push(
+      `${cur}: total ${money(st.sum)} | count ${st.count} | min ${money(st.min)} | max ${money(st.max)} | average ${money(st.avg)}`,
+    );
+    if (groupBy && groupBy !== "none") {
+      const groups = new Map<string, AmountRow[]>();
+      for (const r of forCur) {
+        const k = groupKey(r, groupBy);
+        groups.set(k, [...(groups.get(k) ?? []), r]);
+      }
+      lines.push(`  By ${groupBy}:`);
+      const keys = [...groups.keys()].sort();
+      for (const k of keys) {
+        const g = stats(groups.get(k) ?? []);
+        lines.push(`  - ${k}: ${money(g.sum)} ${cur} (${g.count} doc(s))`);
+      }
+    }
+  }
+  if (rows.length && listLimit > 0) {
+    lines.push(
+      `Documents with amounts${rows.length > listLimit ? ` (first ${listLimit} of ${rows.length} by date)` : ""}:`,
+    );
+    for (const r of rows.slice(0, listLimit)) {
+      lines.push(
+        `- ${r.doc.documentDate?.toISOString().slice(0, 10) ?? "no date"} | ${money(r.amount)} ${r.currency} | "${r.doc.title}" | ${r.doc.correspondent?.name ?? "unknown sender"} | id: ${r.doc.id}`,
+      );
+    }
+  }
+  if (noAmount.length) {
+    lines.push(
+      `${noAmount.length} matching document(s) have no amount recorded${noAmount.length <= 10 ? `: ${noAmount.map((d) => `"${d.title}" (id: ${d.id})`).join(", ")}` : ""}. Use get_document to read them if they matter.`,
+    );
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Documents for one household member (or everyone), optionally only those
+ * with an upcoming due or expiration date.
+ */
+async function listPersonDocuments(params: QueryParams): Promise<string> {
+  const { where, empty } = await buildWhere({
+    person: params.person,
+    documentType: params.documentType,
+    tag: params.tag,
+    correspondent: params.correspondent,
+  });
+  if (empty) return `${empty} Count: 0`;
+  const limit = Math.min(Math.max(Number(params.limit) || 20, 1), 100);
+  const who = params.person ? String(params.person) : "the household";
+
+  if (!params.upcoming) {
+    const [total, docs] = await Promise.all([
+      prisma.document.count({ where }),
+      prisma.document.findMany({
+        where,
+        include: docInclude,
+        orderBy: [{ documentDate: { sort: "desc", nulls: "last" } }],
+        take: limit,
+      }),
+    ]);
+    if (total === 0) return `No documents for ${who} match. Count: 0`;
+    return [
+      `ACCURATE COUNT: ${total} document(s) for ${who}${total > limit ? `, showing the ${limit} most recent` : ""}.`,
+      ...docs.map(
+        (d, i) =>
+          `[${i + 1}] ${describe(d)}${d.summary ? `\n    ${d.summary}` : ""}`,
+      ),
+    ].join("\n");
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  const within = Number(params.withinDays) || 0;
+  const until =
+    within > 0
+      ? new Date(Date.now() + within * 86_400_000).toISOString().slice(0, 10)
+      : null;
+  const docs = await prisma.document.findMany({
+    where: { AND: [where, { customFields: { not: Prisma.AnyNull } }] },
+    include: docInclude,
+    take: 5000,
+  });
+  const upcoming = docs
+    .flatMap((d) => {
+      const custom = (d.customFields as Record<string, unknown> | null) ?? {};
+      return (["dueDate", "expirationDate"] as const).flatMap((key) => {
+        const v = custom[key];
+        if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}/.test(v)) return [];
+        const date = v.slice(0, 10);
+        if (date < today || (until && date > until)) return [];
+        return [{ doc: d, date, kind: key === "dueDate" ? "due" : "expires" }];
+      });
+    })
+    .sort((a, b) => a.date.localeCompare(b.date));
+  if (upcoming.length === 0) {
+    return `Nothing upcoming (no future due or expiration dates) for ${who}${until ? ` before ${until}` : ""}. Count: 0`;
+  }
+  return [
+    `ACCURATE COUNT: ${upcoming.length} upcoming date(s) for ${who} (today is ${today}), soonest first${upcoming.length > limit ? `, showing ${limit}` : ""}:`,
+    ...upcoming
+      .slice(0, limit)
+      .map((u, i) => `[${i + 1}] ${u.kind} ${u.date}: ${describe(u.doc)}`),
+  ].join("\n");
+}
+
 export const documentsPlugin: DataSourcePlugin = {
   name: "documents",
   displayName: "Documents",
@@ -305,8 +582,9 @@ export const documentsPlugin: DataSourcePlugin = {
   },
 
   async queryByMetadata(params: QueryParams): Promise<SearchResult[]> {
+    const { where } = await buildWhere(params);
     const docs = await prisma.document.findMany({
-      where: buildWhere(params),
+      where,
       include: docInclude,
       take: Math.min(Number(params.limit) || 20, 100),
     });
@@ -357,7 +635,8 @@ export const documentsPlugin: DataSourcePlugin = {
             name: "person",
             type: "string",
             required: false,
-            description: "Household member the document is for/about",
+            description:
+              "Household member the document is for/about (first name or nickname is fine, e.g. 'Kathy')",
           },
           {
             name: "tag",
@@ -382,6 +661,129 @@ export const documentsPlugin: DataSourcePlugin = {
             type: "number",
             required: false,
             description: "Max documents to return (default 10, max 50)",
+          },
+        ],
+      },
+      {
+        name: "document_totals",
+        description:
+          "Add up money amounts across library documents: returns an accurate count, total, min, max and average of each document's amount, the matching documents (date, amount, title, id), and optional subtotals. " +
+          "Use this (not search_documents) for questions with numbers like 'how much did we spend at Costco this year', 'total mortgage interest 2022-2025', 'what did Green Mountain Power bills cost per month', 'how much were Luna's medical bills'. " +
+          "The amount is the main total/amount due of a bill or receipt, or for tax forms the main figure (W-2 wages, 1098 mortgage interest). Combine filters; dates filter on the document date.",
+        hasCustomExecution: true,
+        parameters: [
+          {
+            name: "correspondent",
+            type: "string",
+            required: false,
+            description: "Sender/company, fuzzy (e.g. 'Chase', 'Costco')",
+          },
+          {
+            name: "documentType",
+            type: "string",
+            required: false,
+            description:
+              "Document type, e.g. bill, receipt, invoice, tax document, pay stub",
+          },
+          {
+            name: "tag",
+            type: "string",
+            required: false,
+            description: "Topic tag",
+          },
+          {
+            name: "person",
+            type: "string",
+            required: false,
+            description:
+              "Household member the documents are for (first name or nickname is fine)",
+          },
+          {
+            name: "query",
+            type: "string",
+            required: false,
+            description:
+              "Words that must all appear in the document title, summary or text, e.g. 'mortgage interest' or '1098'",
+          },
+          {
+            name: "startDate",
+            type: "string",
+            required: false,
+            description: "Document date on/after (YYYY-MM-DD)",
+          },
+          {
+            name: "endDate",
+            type: "string",
+            required: false,
+            description: "Document date on/before (YYYY-MM-DD)",
+          },
+          {
+            name: "groupBy",
+            type: "string",
+            required: false,
+            description:
+              "Optional subtotals: month, year, correspondent, documentType or person",
+          },
+          {
+            name: "limit",
+            type: "number",
+            required: false,
+            description:
+              "How many matching documents to list (default 25, 0 for none)",
+          },
+        ],
+      },
+      {
+        name: "list_person_documents",
+        description:
+          "List a household member's documents, optionally only what is coming up (future due dates and expiration dates, soonest first). " +
+          "Use for 'what's due for Gemma', 'show Luna's school stuff', 'when does Kathy's passport expire', 'what bills are due this month' (omit person for the whole household). First names and nicknames work.",
+        hasCustomExecution: true,
+        parameters: [
+          {
+            name: "person",
+            type: "string",
+            required: false,
+            description:
+              "Household member (first name or nickname); omit for everyone",
+          },
+          {
+            name: "documentType",
+            type: "string",
+            required: false,
+            description: "Document type, e.g. school, medical record, bill",
+          },
+          {
+            name: "tag",
+            type: "string",
+            required: false,
+            description: "Topic tag",
+          },
+          {
+            name: "correspondent",
+            type: "string",
+            required: false,
+            description: "Sender/company, fuzzy",
+          },
+          {
+            name: "upcoming",
+            type: "boolean",
+            required: false,
+            description:
+              "Only documents with a due date or expiration date from today on",
+          },
+          {
+            name: "withinDays",
+            type: "number",
+            required: false,
+            description:
+              "With upcoming: only dates within this many days (e.g. 30)",
+          },
+          {
+            name: "limit",
+            type: "number",
+            required: false,
+            description: "Max documents to return (default 20, max 100)",
           },
         ],
       },
@@ -412,6 +814,10 @@ export const documentsPlugin: DataSourcePlugin = {
     try {
       if (toolName === "search_documents") return await searchDocuments(params);
       if (toolName === "get_document") return await getDocument(params);
+      if (toolName === "document_totals") return await documentTotals(params);
+      if (toolName === "list_person_documents") {
+        return await listPersonDocuments(params);
+      }
       return `Unknown tool: ${toolName}`;
     } catch (error) {
       console.error(`[DocumentsPlugin] ${toolName} failed:`, error);

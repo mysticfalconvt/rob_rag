@@ -32,13 +32,19 @@ export default function UploadPanel({
   const [error, setError] = useState<string | null>(null);
   const [staged, setStaged] = useState<StagedPhoto[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  // Clean up camera photos on the server (crop, contrast, sharpen)
+  const [enhance, setEnhance] = useState(true);
   const fileInput = useRef<HTMLInputElement>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
 
   const upload = useCallback(
     async (
       files: File[],
-      options: { source?: "upload" | "camera"; combine?: boolean } = {},
+      options: {
+        source?: "upload" | "camera";
+        combine?: boolean;
+        enhance?: boolean;
+      } = {},
     ) => {
       if (files.length === 0) return;
       setUploading(true);
@@ -48,6 +54,7 @@ export default function UploadPanel({
         for (const f of files) form.append("files", f, f.name);
         form.set("source", options.source ?? "upload");
         if (options.combine) form.set("combine", "1");
+        if (options.enhance) form.set("enhance", "1");
         const res = await fetch("/api/library/documents", {
           method: "POST",
           body: form,
@@ -153,7 +160,7 @@ export default function UploadPanel({
 
   const submitStaged = async (combine: boolean) => {
     const files = staged.map((s) => s.file);
-    await upload(files, { source: "camera", combine });
+    await upload(files, { source: "camera", combine, enhance });
     for (const s of staged) URL.revokeObjectURL(s.url);
     setStaged([]);
   };
@@ -246,6 +253,14 @@ export default function UploadPanel({
               </div>
             ))}
           </div>
+          <label className={styles.muted}>
+            <input
+              type="checkbox"
+              checked={enhance}
+              onChange={(e) => setEnhance(e.target.checked)}
+            />{" "}
+            Enhance (crop to the page, fix contrast, sharpen)
+          </label>
           <div className={styles.dropzoneButtons}>
             <button
               type="button"

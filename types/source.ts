@@ -4,6 +4,8 @@ export interface Source {
   chunk: string;
   score: number;
   source: string;
+  /** Page of a library document the chunk came from, when known */
+  pageNumber?: number | null;
   relevanceScore?: number;
   isReferenced?: boolean;
 }

@@ -27,6 +27,7 @@ export interface SourceWithRelevance {
   chunk: string;
   score: number;
   source: string;
+  pageNumber?: number | null;
   relevanceScore: number; // How relevant this chunk was to the actual response
   isReferenced: boolean; // Whether this chunk was likely used in the response
 }
@@ -47,6 +48,7 @@ export async function analyzeReferencedSources(
     chunk: string;
     score: number;
     source: string;
+    pageNumber?: number | null;
   }>,
 ): Promise<SourceWithRelevance[]> {
   if (!response || sources.length === 0) {

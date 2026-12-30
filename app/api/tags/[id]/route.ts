@@ -15,7 +15,7 @@ export async function GET(
       where: { id },
       include: {
         _count: {
-          select: { documentTags: true },
+          select: { documentTags: true, documentAssignments: true },
         },
       },
     });
@@ -26,7 +26,9 @@ export async function GET(
 
     return NextResponse.json({
       ...tag,
-      documentCount: tag._count.documentTags,
+      documentCount: tag._count.documentTags + tag._count.documentAssignments,
+      libraryCount: tag._count.documentAssignments,
+      fileCount: tag._count.documentTags,
     });
   } catch (error) {
     if (error instanceof Error && error.message === "Unauthorized") {

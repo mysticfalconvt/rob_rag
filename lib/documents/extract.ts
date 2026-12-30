@@ -113,11 +113,16 @@ const stripFences = (text: string) =>
 export async function ocrPageImage(
   jpeg: Buffer,
   visionModel: string,
+  /** Extra guidance from a person, e.g. "the surname is Boskind". */
+  note?: string | null,
 ): Promise<string> {
+  const prompt = note?.trim()
+    ? `${OCR_PROMPT}\n\nNote from the person who filed this document (use it to read unclear words, never copy it into the output): ${note.trim().slice(0, 500)}`
+    : OCR_PROMPT;
   const messages = [
     {
       role: "user" as const,
-      content: [{ type: "text" as const, text: OCR_PROMPT }, imagePart(jpeg)],
+      content: [{ type: "text" as const, text: prompt }, imagePart(jpeg)],
     },
   ];
   const attempt = (retry: boolean) =>
@@ -298,6 +303,40 @@ export async function extractDocument(
       : ((pages[0]?.method ?? "plain_text") as ExtractResult["ocrMethod"]);
 
   return { pages, ocrMethod, capturedAt };
+}
+
+/**
+ * Render one page of an original (PDF or image) as a JPEG, e.g. at a higher
+ * resolution than the stored page image for a re-OCR.
+ */
+export async function renderPageImage(
+  buffer: Buffer,
+  kind: DocumentKind,
+  pageNumber: number,
+  options: { maxEdge: number; dpi?: number },
+): Promise<{ jpeg: Buffer; width: number; height: number }> {
+  if (kind === "image") {
+    if (pageNumber !== 1) throw new Error("Images have a single page");
+    return toJpeg(buffer, options.maxEdge);
+  }
+  if (kind !== "pdf") {
+    throw new Error("Only PDFs and images have pages to OCR");
+  }
+  const { PDFParse } = await import("pdf-parse");
+  const parser = new PDFParse({ data: new Uint8Array(buffer) });
+  try {
+    const shot = await parser.getScreenshot({
+      partial: [pageNumber],
+      scale: (options.dpi ?? RENDER_DPI) / 72,
+      imageBuffer: true,
+      imageDataUrl: false,
+    });
+    const png = shot.pages[0]?.data;
+    if (!png) throw new Error(`Could not render page ${pageNumber}`);
+    return toJpeg(Buffer.from(png), options.maxEdge);
+  } finally {
+    await parser.destroy();
+  }
 }
 
 /** Small JPEG thumbnail from a page image. */

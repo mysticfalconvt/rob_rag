@@ -3,11 +3,34 @@
 import Link from "next/link";
 import { useState } from "react";
 import {
+  citationPreview,
+  documentCitationUrl,
+  documentIdFromPath,
+  pageFromChunk,
+} from "@/lib/documents/citations";
+import {
   getSourceDisplayName,
   getSourceIcon,
   type Source,
 } from "@/types/source";
 import styles from "./SourceCitation.module.css";
+
+/**
+ * Where an internal source opens: library documents on their page, Goodreads
+ * books on the Books page with the book open (goodreads://<userId>/<bookId>),
+ * everything else in the file viewer.
+ */
+export function internalSourceHref(source: Source): string {
+  const path = source.filePath;
+  if (path.startsWith("document://")) {
+    return `/documents/${path.slice("document://".length)}`;
+  }
+  if (path.startsWith("goodreads://")) {
+    const bookId = path.slice("goodreads://".length).split("/")[1];
+    if (bookId) return `/books?book=${encodeURIComponent(bookId)}`;
+  }
+  return `/files/${encodeURIComponent(path)}?chunk=${encodeURIComponent(source.chunk)}`;
+}
 
 interface SourceCitationProps {
   sources: Source[];
@@ -73,12 +96,30 @@ export default function SourceCitation({ sources }: SourceCitationProps) {
             }
           }
 
+          // Library documents: link to the cited page, show the title
+          const isLibrary = Boolean(documentIdFromPath(source.filePath));
+          const libraryUrl = isLibrary ? documentCitationUrl(source) : null;
+          const page = isLibrary
+            ? (source.pageNumber ?? pageFromChunk(source.chunk))
+            : null;
+          const title =
+            isLibrary &&
+            (!source.fileName || source.fileName.startsWith("document://"))
+              ? "Document"
+              : source.fileName;
+          const preview = isLibrary
+            ? citationPreview(source.chunk)
+            : source.chunk;
+
           const inner = (
             <>
               <span className={styles.icon}>
                 {getSourceIcon(source.source)}
               </span>
-              <span className={styles.fileName}>{source.fileName}</span>
+              <span className={styles.fileName}>
+                {title}
+                {page ? ` · p. ${page}` : ""}
+              </span>
               <span className={styles.score}>
                 {isExternal ? host : `${(source.score * 100).toFixed(0)}%`}
               </span>
@@ -103,11 +144,7 @@ export default function SourceCitation({ sources }: SourceCitationProps) {
                 </a>
               ) : (
                 <Link
-                  href={
-                    source.filePath.startsWith("document://")
-                      ? `/documents/${source.filePath.slice("document://".length)}`
-                      : `/files/${encodeURIComponent(source.filePath)}?chunk=${encodeURIComponent(source.chunk)}`
-                  }
+                  href={libraryUrl ?? internalSourceHref(source)}
                   className={styles.sourceLink}
                 >
                   {inner}
@@ -118,7 +155,8 @@ export default function SourceCitation({ sources }: SourceCitationProps) {
                 <div className={styles.tooltip}>
                   <div className={styles.tooltipHeader}>
                     <span className={styles.tooltipFileName}>
-                      {source.fileName}
+                      {title}
+                      {page ? ` · page ${page}` : ""}
                     </span>
                     <span className={styles.tooltipScore}>
                       {getSourceDisplayName(source.source)} &middot;{" "}
@@ -126,9 +164,9 @@ export default function SourceCitation({ sources }: SourceCitationProps) {
                     </span>
                   </div>
                   <div className={styles.tooltipContent}>
-                    {source.chunk.length > 300
-                      ? `${source.chunk.substring(0, 300)}...`
-                      : source.chunk}
+                    {preview.length > 300
+                      ? `${preview.substring(0, 300)}...`
+                      : preview}
                   </div>
                 </div>
               )}

@@ -145,8 +145,33 @@ async function getSyncedFilesConfig(): Promise<SyncedFilesConfig | null> {
   return null;
 }
 
+/**
+ * The document-library watch folder (and its Imported subfolder) holds files
+ * that are imported into the library; indexing them as notes too would show
+ * the content twice. Returns its absolute path when the watch folder is on.
+ */
+export async function getWatchFolderExclusion(): Promise<string | null> {
+  try {
+    const prisma = (await import("./prisma")).default;
+    const settings = await prisma.settings.findUnique({
+      where: { id: "singleton" },
+      select: { watchFolderEnabled: true, watchFolderPath: true },
+    });
+    if (!settings?.watchFolderEnabled) return null;
+    const { resolveWatchFolderPath } = await import(
+      "./documents/watchFolderPath"
+    );
+    return resolveWatchFolderPath(settings.watchFolderPath);
+  } catch (e) {
+    console.error("Failed to load watch folder setting:", e);
+    return null;
+  }
+}
+
 interface ResolvedScanConfig {
   rootDir: string;
+  /** Absolute directories never scanned (the library watch folder) */
+  excludeAbsoluteDirs?: string[];
   supportedExtensions: string[];
   excludePaths: string[];
   legacyExcludeDirs: string[];
@@ -179,6 +204,8 @@ export async function getAllFiles(dirPath: string, _rootDir?: string): Promise<s
       excludePathPatterns: config?.excludePathPatterns || [],
       maxFileSize: config?.maxFileSizeBytes || Number.MAX_SAFE_INTEGER,
     };
+    const watchFolder = await getWatchFolderExclusion();
+    if (watchFolder) resolved.excludeAbsoluteDirs = [watchFolder];
 
     return getAllFilesInternal(dirPath, resolved);
   }
@@ -219,6 +246,11 @@ async function getAllFilesInternal(dirPath: string, cfg: ResolvedScanConfig): Pr
 
       // System-excluded directories (always skipped)
       if (SYSTEM_EXCLUDED_DIRS.includes(entry.name)) {
+        continue;
+      }
+
+      // Library watch folder: its files are imported as documents instead
+      if (cfg.excludeAbsoluteDirs?.includes(path.resolve(fullPath))) {
         continue;
       }
 

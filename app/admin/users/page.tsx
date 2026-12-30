@@ -37,10 +37,18 @@ interface User {
   conversations?: Conversation[];
 }
 
+interface HouseholdPerson {
+  id: string;
+  name: string;
+  userId: string | null;
+}
+
 export default function UserManagementPage() {
   const { user, isLoading, isAdmin } = useAuth();
   const router = useRouter();
   const [users, setUsers] = useState<User[]>([]);
+  const [people, setPeople] = useState<HouseholdPerson[]>([]);
+  const [linkingUserId, setLinkingUserId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -67,6 +75,45 @@ export default function UserManagementPage() {
       loadUsers();
     }
   }, [isAdmin]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: load once when admin
+  useEffect(() => {
+    if (isAdmin) loadPeople();
+  }, [isAdmin]);
+
+  const loadPeople = async () => {
+    try {
+      const res = await fetch("/api/library/people");
+      if (res.ok) setPeople(await res.json());
+    } catch (err) {
+      console.error("Error loading household people:", err);
+    }
+  };
+
+  // Which household person an account is ("Mine" on Documents, Books default)
+  const handleLinkPerson = async (userId: string, personId: string) => {
+    const current = people.find((p) => p.userId === userId);
+    if ((current?.id ?? "") === personId) return;
+    setLinkingUserId(userId);
+    setError("");
+    try {
+      const patch = (id: string, body: { userId: string | null }) =>
+        fetch(`/api/library/people/${id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }).then((r) => {
+          if (!r.ok) throw new Error("Failed to link person");
+        });
+      if (current) await patch(current.id, { userId: null });
+      if (personId) await patch(personId, { userId });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to link person");
+    } finally {
+      await loadPeople();
+      setLinkingUserId(null);
+    }
+  };
 
   const loadUsers = async () => {
     try {
@@ -351,6 +398,24 @@ export default function UserManagementPage() {
                   <p>
                     <i className="fas fa-file-upload"></i> {u.uploadedFileCount}{" "}
                     files uploaded
+                  </p>
+                  <p>
+                    <i className="fas fa-house-user"></i>
+                    <select
+                      className={styles.personSelect}
+                      aria-label={`Household person for ${u.name}`}
+                      value={people.find((p) => p.userId === u.id)?.id ?? ""}
+                      disabled={linkingUserId === u.id}
+                      onChange={(e) => handleLinkPerson(u.id, e.target.value)}
+                    >
+                      <option value="">No household person</option>
+                      {people.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name}
+                          {p.userId && p.userId !== u.id ? " (linked)" : ""}
+                        </option>
+                      ))}
+                    </select>
                   </p>
                   <p className={styles.timestamp}>
                     Created: {new Date(u.createdAt).toLocaleDateString()}

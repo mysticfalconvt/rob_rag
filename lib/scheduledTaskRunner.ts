@@ -117,10 +117,12 @@ export async function runScheduledTask(
     let outcome: TaskOutcome;
     if (task.type === "matrix_reminder") {
       outcome = await runMatrixReminder(task);
-    } else if (task.type === "auto_sync") {
-      outcome = await runAutoSync(task);
     } else if (task.type === "health_check") {
       outcome = await runHealthCheck(task);
+    } else if (task.type === "document_reminders") {
+      outcome = await runDocumentRemindersTask(task);
+    } else if (task.type === "weekly_digest") {
+      outcome = await runWeeklyDigest(task);
     } else {
       throw new Error(`Unknown task type: ${task.type}`);
     }
@@ -256,29 +258,57 @@ async function runHealthCheck(task: ScheduledTask): Promise<TaskOutcome> {
   };
 }
 
-async function runAutoSync(task: ScheduledTask): Promise<TaskOutcome> {
-  if (!task.syncSource) {
-    throw new Error("Missing syncSource for auto-sync task");
+/**
+ * Daily due-date / expiration reminders: posts only when something new is
+ * coming up (each document date is announced once ahead of time and once on
+ * the day). Lead times live in the task's query JSON.
+ */
+async function runDocumentRemindersTask(
+  task: ScheduledTask,
+): Promise<TaskOutcome> {
+  if (!task.matrixRoomId) {
+    throw new Error("Missing matrixRoomId for document reminders");
   }
-
-  let syncResult: Record<string, unknown>;
-
-  if (task.syncSource === "paperless") {
-    // Paperless is imported by the daily sync now (Config → Daily sync)
-    syncResult = {
-      status: "skipped",
-      message: "Paperless is imported by the daily sync",
-    };
-  } else if (task.syncSource === "google-calendar") {
-    throw new Error("Google Calendar auto-sync not yet implemented");
-  } else if (task.syncSource === "goodreads") {
-    throw new Error("Goodreads auto-sync not yet implemented");
-  } else {
-    throw new Error(`Unknown sync source: ${task.syncSource}`);
-  }
-
+  const roomId = task.matrixRoomId;
+  const { parseReminderOptions, runDocumentReminders } = await import(
+    "./documents/reminders"
+  );
+  const options = parseReminderOptions(task.query);
+  const { message, entries } = await runDocumentReminders(options, (text) =>
+    sendFormattedMessage(roomId, text),
+  );
   return {
-    response: `Sync completed: ${JSON.stringify(syncResult)}`,
-    metadata: syncResult,
+    response: message ?? "Nothing new to remind about (no message sent)",
+    metadata: {
+      roomId,
+      type: "document_reminders",
+      options,
+      reminded: entries.map(
+        (e) => `${e.kind} ${e.date} ${e.stage}: ${e.title}`,
+      ),
+    },
+  };
+}
+
+/** Weekly digest: one short summary message (Run Now sends a test digest). */
+async function runWeeklyDigest(task: ScheduledTask): Promise<TaskOutcome> {
+  if (!task.matrixRoomId) {
+    throw new Error("Missing matrixRoomId for weekly digest");
+  }
+  const { buildWeeklyDigest, gatherDigestData } = await import(
+    "./weeklyDigest"
+  );
+  const data = await gatherDigestData();
+  const message = buildWeeklyDigest(data);
+  await sendFormattedMessage(task.matrixRoomId, message);
+  return {
+    response: message,
+    metadata: {
+      roomId: task.matrixRoomId,
+      type: "weekly_digest",
+      added: data.addedCount,
+      upcoming: data.upcoming.length,
+      problems: data.problems.length,
+    },
   };
 }

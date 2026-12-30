@@ -12,7 +12,7 @@ export interface IngestInput {
   buffer: Buffer;
   filename: string;
   declaredMime?: string;
-  source: "upload" | "camera" | "paperless" | "legacy" | "email";
+  source: "upload" | "camera" | "paperless" | "legacy" | "email" | "folder";
   sourceRef?: string;
   title?: string;
   capturedAt?: Date | null;

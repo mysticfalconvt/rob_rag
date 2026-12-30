@@ -11,6 +11,7 @@ import { checkForDuplicate } from "./duplicates";
 import { extractDocument, makeThumbnail } from "./extract";
 import { detectFileType } from "./fileTypes";
 import { indexDocument } from "./indexing";
+import { applyLearnedProfile } from "./learning";
 import { extractAndApplyMetadata } from "./metadata";
 
 export interface ProcessPayload {
@@ -151,7 +152,7 @@ export async function processDocument(
         where: { id: doc.id },
         select: { originalFilename: true, capturedAt: true },
       });
-      await extractAndApplyMetadata({
+      const extraction = await extractAndApplyMetadata({
         documentId: doc.id,
         text,
         // A text-only chat model cannot take the image
@@ -161,6 +162,15 @@ export async function processDocument(
         capturedAt: fresh.capturedAt,
         hints: payload.hints,
       });
+      // Past corrections and confirmed documents from the same sender refine
+      // the still-suggested fields (see learning.ts)
+      try {
+        await applyLearnedProfile(doc.id, {
+          proposedCorrespondent: extraction.correspondent,
+        });
+      } catch (error) {
+        console.warn(`[Documents] ${doc.id}: learned profile failed:`, error);
+      }
     } catch (error) {
       statusMessage =
         `Metadata extraction failed: ${error instanceof Error ? error.message : String(error)}`.slice(

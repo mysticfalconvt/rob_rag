@@ -3,11 +3,13 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import styles from "../config/page.module.css";
+import themeStyles from "./scheduled.module.css";
 
 const TASK_TYPE_LABELS: Record<string, string> = {
   matrix_reminder: "📬 Matrix reminder",
   health_check: "🩺 Health check",
-  auto_sync: "🔄 Auto sync (legacy)",
+  document_reminders: "📅 Document reminders",
+  weekly_digest: "🗞️ Weekly digest",
 };
 
 function taskTypeLabel(type: string): string {
@@ -279,7 +281,7 @@ export default function ScheduledPage() {
 
   if (isLoading) {
     return (
-      <div className={styles.container}>
+      <div className={`${styles.container} ${themeStyles.theme}`}>
         <h1>Scheduled Tasks</h1>
         <p>Loading...</p>
       </div>
@@ -287,7 +289,7 @@ export default function ScheduledPage() {
   }
 
   return (
-    <div className={styles.container}>
+    <div className={`${styles.container} ${themeStyles.theme}`}>
       <h1>Scheduled Tasks & Reminders</h1>
 
       {message && (
@@ -295,10 +297,9 @@ export default function ScheduledPage() {
           style={{
             marginBottom: "20px",
             padding: "12px",
-            background: message.includes("✅") ? "#d4edda" : "#f8d7da",
-            // Light background in both themes, so always dark text
-            color: message.includes("✅") ? "#155724" : "#721c24",
-            border: `1px solid ${message.includes("✅") ? "#c3e6cb" : "#f5c6cb"}`,
+            background: message.includes("✅") ? "var(--sched-ok-bg)" : "var(--sched-err-bg)",
+            color: message.includes("✅") ? "var(--sched-ok-text)" : "var(--sched-err-text)",
+            border: `1px solid ${message.includes("✅") ? "var(--sched-ok-border)" : "var(--sched-err-border)"}`,
             borderRadius: "4px",
           }}
         >
@@ -318,9 +319,9 @@ export default function ScheduledPage() {
                 style={{
                   padding: "12px",
                   marginBottom: "8px",
-                  border: "1px solid #333",
+                  border: "1px solid var(--sched-border)",
                   borderRadius: "6px",
-                  background: "#2a2a2a",
+                  background: "var(--sched-surface)",
                 }}
               >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -328,7 +329,7 @@ export default function ScheduledPage() {
                     <strong style={{ color: "var(--text-color)" }}>{task.name}</strong>
                     <div style={{ fontSize: "0.9em", color: "var(--text-secondary)", marginTop: "4px" }}>
                       {taskTypeLabel(task.type)} • {formatDate(task.nextRun)}{" "}
-                      <span style={{ color: "#3b82f6", fontWeight: 500 }}>({formatTimeUntil(task.nextRun)})</span>
+                      <span style={{ color: "var(--sched-accent)", fontWeight: 500 }}>({formatTimeUntil(task.nextRun)})</span>
                     </div>
                   </div>
                   <button
@@ -465,7 +466,7 @@ export default function ScheduledPage() {
                   <td style={{ padding: "8px", fontSize: "0.9em" }}>
                     {formatDate(task.nextRun)}
                   </td>
-                  <td style={{ padding: "8px", fontSize: "0.9em", color: "#3b82f6", fontWeight: 500 }}>
+                  <td style={{ padding: "8px", fontSize: "0.9em", color: "var(--sched-accent)", fontWeight: 500 }}>
                     {task.enabled ? formatTimeUntil(task.nextRun) : "-"}
                   </td>
                   <td style={{ padding: "8px", textAlign: "right" }}>
@@ -551,9 +552,9 @@ export default function ScheduledPage() {
                 style={{
                   padding: "12px",
                   marginBottom: "8px",
-                  border: "1px solid #333",
+                  border: "1px solid var(--sched-border)",
                   borderRadius: "6px",
-                  background: exec.status === "success" ? "#1a3a2e" : "#3a1a1a",
+                  background: exec.status === "success" ? "var(--sched-ok-bg)" : "var(--sched-err-bg)",
                 }}
               >
                 <div style={{ display: "flex", justifyContent: "space-between" }}>
@@ -568,7 +569,7 @@ export default function ScheduledPage() {
                       <div
                         style={{
                           fontSize: "0.85em",
-                          color: "#f87171",
+                          color: "var(--sched-err-text)",
                           marginTop: "4px",
                           fontFamily: "monospace",
                         }}
@@ -614,7 +615,7 @@ function CreateTaskDialog({
   onClose: () => void;
   onSuccess: () => void;
 }) {
-  // Keep the task's own type when editing (e.g. older "auto_sync" tasks)
+  // Keep the task's own type when editing
   const [type, setType] = useState<string>(task?.type || "matrix_reminder");
   const [name, setName] = useState(task?.name || "");
   const [schedule, setSchedule] = useState(task?.schedule || "0 7 * * *");
@@ -653,7 +654,9 @@ function CreateTaskDialog({
         type,
         name,
         schedule,
-        enabled: task?.enabled ?? true,
+        // A default task created without a room starts disabled: picking a
+        // room switches it on
+        enabled: task ? task.enabled || (!task.matrixRoomId && Boolean(matrixRoomId)) : true,
         query,
         matrixRoomId,
       };
@@ -698,15 +701,15 @@ function CreateTaskDialog({
     >
       <div
         style={{
-          background: "#1a1a1a",
+          background: "var(--sched-dialog-bg)",
           padding: "24px",
           borderRadius: "8px",
           maxWidth: "500px",
           width: "90%",
           maxHeight: "90vh",
           overflow: "auto",
-          border: "1px solid #333",
-          boxShadow: "0 4px 20px rgba(0, 0, 0, 0.8)",
+          border: "1px solid var(--sched-border)",
+          boxShadow: "0 4px 20px var(--sched-shadow)",
         }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -724,20 +727,32 @@ function CreateTaskDialog({
                 const next = e.target.value;
                 setType(next);
                 if (next === "health_check" && !name) setName("App health check");
+                if (next === "document_reminders") {
+                  if (!name) setName("Document due dates & expirations");
+                  setSchedule("0 8 * * *");
+                  setQuery(JSON.stringify({ dueDays: 7, expiryDays: 30 }));
+                }
+                if (next === "weekly_digest") {
+                  if (!name) setName("Weekly digest");
+                  setSchedule("0 18 * * 0");
+                  setQuery("");
+                }
               }}
               style={{
                 width: "100%",
                 padding: "10px",
-                background: "#2a2a2a",
-                color: "#e0e0e0",
-                border: "1px solid #444",
+                background: "var(--sched-surface)",
+                color: "var(--sched-text)",
+                border: "1px solid var(--sched-border)",
                 borderRadius: "6px",
                 fontSize: "14px",
               }}
             >
               <option value="matrix_reminder">Ask the assistant (posts its answer)</option>
               <option value="health_check">App health check (posts only when something is broken)</option>
-              {!(type in TASK_TYPE_LABELS) || type === "auto_sync" ? (
+              <option value="document_reminders">Document due dates &amp; expirations (daily)</option>
+              <option value="weekly_digest">Weekly digest (new documents, due soon, books, health)</option>
+              {!(type in TASK_TYPE_LABELS) ? (
                 <option value={type}>{taskTypeLabel(type)}</option>
               ) : null}
             </select>
@@ -760,9 +775,9 @@ function CreateTaskDialog({
               style={{
                 width: "100%",
                 padding: "10px",
-                background: "#2a2a2a",
-                color: "#e0e0e0",
-                border: "1px solid #444",
+                background: "var(--sched-surface)",
+                color: "var(--sched-text)",
+                border: "1px solid var(--sched-border)",
                 borderRadius: "6px",
                 fontSize: "14px",
               }}
@@ -783,9 +798,9 @@ function CreateTaskDialog({
                 width: "100%",
                 padding: "10px",
                 fontFamily: "monospace",
-                background: "#2a2a2a",
-                color: "#e0e0e0",
-                border: "1px solid #444",
+                background: "var(--sched-surface)",
+                color: "var(--sched-text)",
+                border: "1px solid var(--sched-border)",
                 borderRadius: "6px",
                 fontSize: "14px",
               }}
@@ -793,7 +808,17 @@ function CreateTaskDialog({
             <small style={{ color: "var(--text-secondary)" }}>Examples: 0 7 * * * (daily 7am), 0 */4 * * * (every 4 hours)</small>
           </div>
 
-          {type === "health_check" ? (
+          {type === "document_reminders" ? (
+            <ReminderLeadTimes query={query} onChange={setQuery} />
+          ) : type === "weekly_digest" ? (
+            <div style={{ marginBottom: "16px" }}>
+              <small style={{ color: "var(--text-secondary)" }}>
+                One short message: documents added this week, what&apos;s due or expiring in
+                the next 2 weeks, the review queue, books finished (Goodreads) and app
+                problems. Use &quot;Run Now&quot; to send a test digest.
+              </small>
+            </div>
+          ) : type === "health_check" ? (
             <div style={{ marginBottom: "16px" }}>
               <label style={{ color: "var(--text-color)" }}>
                 <input
@@ -816,9 +841,9 @@ function CreateTaskDialog({
               style={{
                 width: "100%",
                 padding: "10px",
-                background: "#2a2a2a",
-                color: "#e0e0e0",
-                border: "1px solid #444",
+                background: "var(--sched-surface)",
+                color: "var(--sched-text)",
+                border: "1px solid var(--sched-border)",
                 borderRadius: "6px",
                 fontSize: "14px",
                 fontFamily: "inherit",
@@ -832,9 +857,9 @@ function CreateTaskDialog({
               Matrix Room:
             </label>
             {isLoadingRooms ? (
-              <div style={{ padding: "10px", color: "#999" }}>Loading rooms...</div>
+              <div style={{ padding: "10px", color: "var(--sched-muted)" }}>Loading rooms...</div>
             ) : rooms.length === 0 ? (
-              <div style={{ padding: "10px", color: "#999" }}>
+              <div style={{ padding: "10px", color: "var(--sched-muted)" }}>
                 No Matrix rooms found. Please configure Matrix and join some rooms first.
               </div>
             ) : (
@@ -845,9 +870,9 @@ function CreateTaskDialog({
                 style={{
                   width: "100%",
                   padding: "10px",
-                  background: "#2a2a2a",
-                  color: "#e0e0e0",
-                  border: "1px solid #444",
+                  background: "var(--sched-surface)",
+                  color: "var(--sched-text)",
+                  border: "1px solid var(--sched-border)",
                   borderRadius: "6px",
                   fontSize: "14px",
                 }}
@@ -870,10 +895,10 @@ function CreateTaskDialog({
               style={{
                 marginBottom: "16px",
                 padding: "8px",
-                background: "#7f1d1d",
-                border: "1px solid #991b1b",
+                background: "var(--sched-err-bg)",
+                border: "1px solid var(--sched-err-border)",
                 borderRadius: "4px",
-                color: "#fecaca",
+                color: "var(--sched-err-text)",
               }}
             >
               {error}
@@ -913,6 +938,73 @@ function CreateTaskDialog({
           </div>
         </form>
       </div>
+    </div>
+  );
+}
+
+/** Lead times for the document reminders task, stored as JSON in `query` */
+function ReminderLeadTimes({
+  query,
+  onChange,
+}: {
+  query: string;
+  onChange: (query: string) => void;
+}) {
+  let current: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(query || "{}");
+    if (parsed && typeof parsed === "object") current = parsed;
+  } catch {
+    // Use the defaults
+  }
+  const value = (key: string, fallback: number) =>
+    typeof current[key] === "number" ? (current[key] as number) : fallback;
+  const set = (key: string, raw: string) => {
+    const n = Math.max(0, Math.min(366, Math.round(Number(raw) || 0)));
+    onChange(JSON.stringify({ dueDays: value("dueDays", 7), expiryDays: value("expiryDays", 30), ...current, [key]: n }));
+  };
+  const inputStyle = {
+    width: "5rem",
+    padding: "6px 8px",
+    background: "#2a2a2a",
+    color: "#e0e0e0",
+    border: "1px solid #444",
+    borderRadius: "6px",
+    fontSize: "14px",
+  };
+  return (
+    <div style={{ marginBottom: "16px", color: "var(--text-color)" }}>
+      <div style={{ display: "flex", gap: "12px", flexWrap: "wrap", marginBottom: "6px" }}>
+        <label>
+          Due dates{" "}
+          <input
+            type="number"
+            min={0}
+            max={366}
+            value={value("dueDays", 7)}
+            onChange={(e) => set("dueDays", e.target.value)}
+            style={inputStyle}
+          />{" "}
+          days ahead
+        </label>
+        <label>
+          Expirations{" "}
+          <input
+            type="number"
+            min={0}
+            max={366}
+            value={value("expiryDays", 30)}
+            onChange={(e) => set("expiryDays", e.target.value)}
+            style={inputStyle}
+          />{" "}
+          days ahead
+        </label>
+      </div>
+      <small style={{ color: "var(--text-secondary)" }}>
+        Posts only when something is new: each document date is announced once ahead of
+        time and once on the day (or once when recently overdue). Mark items done or
+        dismiss them on the Documents page to stop reminders.
+      </small>
     </div>
   );
 }
