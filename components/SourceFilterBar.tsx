@@ -38,8 +38,8 @@ export default function SourceFilterBar({
           className={`${styles.filterToggle} ${useUploaded ? styles.active : ""}`}
           onClick={onToggleUploaded}
         >
-          <i className="fas fa-upload"></i>
-          Uploaded
+          <i className="fas fa-folder-open"></i>
+          Documents
           <i
             className={`fas ${useUploaded ? "fa-check-circle" : "fa-circle"}`}
           ></i>
@@ -49,8 +49,8 @@ export default function SourceFilterBar({
           className={`${styles.filterToggle} ${useSynced ? styles.active : ""}`}
           onClick={onToggleSynced}
         >
-          <i className="fas fa-sync"></i>
-          Synced
+          <i className="fas fa-sticky-note"></i>
+          Notes &amp; files
           <i
             className={`fas ${useSynced ? "fa-check-circle" : "fa-circle"}`}
           ></i>
@@ -60,8 +60,8 @@ export default function SourceFilterBar({
           className={`${styles.filterToggle} ${usePaperless ? styles.active : ""}`}
           onClick={onTogglePaperless}
         >
-          <i className="fas fa-file-archive"></i>
-          Paperless
+          <i className="fas fa-calendar-alt"></i>
+          Calendar
           <i
             className={`fas ${usePaperless ? "fa-check-circle" : "fa-circle"}`}
           ></i>

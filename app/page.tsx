@@ -149,15 +149,17 @@ function ChatPageContent() {
     | "paperless"
     | "goodreads"
     | "custom_ocr" => {
-    const activeSources = [];
-    if (useUploaded) activeSources.push("uploaded");
-    if (useSynced) activeSources.push("synced");
-    if (usePaperless) {
-      activeSources.push("paperless");
-      activeSources.push("custom_ocr"); // Include custom OCR documents with paperless
+    // Toggles (names kept from the old UI):
+    //   useUploaded  -> "Documents": the library, plus Paperless documents
+    //                   not imported yet and any legacy uploads/OCR copies
+    //   useSynced    -> "Notes & files" from the synced folder
+    //   usePaperless -> "Calendar"
+    const activeSources: string[] = [];
+    if (useUploaded) {
+      activeSources.push("document", "paperless", "custom_ocr", "uploaded");
     }
-    // The document library holds uploads and imported Paperless documents
-    if (usePaperless || useUploaded) activeSources.push("document");
+    if (useSynced) activeSources.push("synced", "local", "user_note");
+    if (usePaperless) activeSources.push("google-calendar");
 
     // Add enabled Goodreads users with format "goodreads:userId"
     const enabledGoodreadsUsers = goodreadsUsers.filter((u) => u.enabled);

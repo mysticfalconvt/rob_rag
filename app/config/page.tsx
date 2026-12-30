@@ -227,10 +227,9 @@ export default function ConfigPage() {
         "⚠️ Warning: Changing Embedding Model\n\n" +
           "Changing the embedding model will require re-indexing ALL documents.\n" +
           "Different embedding models produce incompatible vector representations.\n\n" +
-          "You will need to:\n" +
-          "1. Go to the Files page\n" +
-          '2. Click "Force Reindex All"\n' +
-          "3. Wait for re-indexing to complete\n\n" +
+          "Afterwards, on the Status page under Reindex by Source, reindex every source:\n" +
+          "Document library, Notes & files, Goodreads, Google Calendar (and Paperless if used).\n" +
+          "Search results will be poor until that finishes.\n\n" +
           "Are you sure you want to continue?",
       );
 
@@ -372,7 +371,7 @@ export default function ConfigPage() {
 
       if (res.ok) {
         await fetchSettings();
-        alert("✅ Custom OCR settings saved successfully!");
+        alert("✅ Vision model saved!");
       } else {
         alert("❌ Failed to save settings");
       }

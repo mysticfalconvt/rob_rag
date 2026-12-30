@@ -402,3 +402,33 @@
     background: var(--bg-hover, #374151);
   }
 }
+
+.intro {
+  margin: 0.35rem 0 0;
+  font-size: 0.85rem;
+  color: #6b7280;
+  max-width: 60ch;
+}
+
+.intro a {
+  color: #3b82f6;
+}
+
+.tagDescription {
+  font-size: 0.8rem;
+  color: #6b7280;
+  margin: 0.25rem 0;
+}
+
+@media (prefers-color-scheme: dark) {
+  .intro,
+  .tagDescription {
+    color: #9ca3af;
+  }
+}
+
+@media (max-width: 768px) {
+  .container {
+    padding-top: 4rem;
+  }
+}

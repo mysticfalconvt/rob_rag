@@ -3,6 +3,16 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import styles from "../config/page.module.css";
+
+const TASK_TYPE_LABELS: Record<string, string> = {
+  matrix_reminder: "📬 Matrix reminder",
+  health_check: "🩺 Health check",
+  auto_sync: "🔄 Auto sync (legacy)",
+};
+
+function taskTypeLabel(type: string): string {
+  return TASK_TYPE_LABELS[type] ?? type;
+}
 import Card from "../../components/Card";
 
 interface ScheduledTask {
@@ -317,7 +327,7 @@ export default function ScheduledPage() {
                   <div>
                     <strong style={{ color: "var(--text-color)" }}>{task.name}</strong>
                     <div style={{ fontSize: "0.9em", color: "var(--text-secondary)", marginTop: "4px" }}>
-                      📬 Reminder • {formatDate(task.nextRun)}{" "}
+                      {taskTypeLabel(task.type)} • {formatDate(task.nextRun)}{" "}
                       <span style={{ color: "#3b82f6", fontWeight: 500 }}>({formatTimeUntil(task.nextRun)})</span>
                     </div>
                   </div>
@@ -379,6 +389,7 @@ export default function ScheduledPage() {
         }).length === 0 ? (
           <p>No scheduled tasks yet. Create one to get started!</p>
         ) : (
+          <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", marginTop: "16px" }}>
             <thead>
               <tr>
@@ -426,7 +437,7 @@ export default function ScheduledPage() {
                     )}
                   </td>
                   <td style={{ padding: "8px", fontSize: "0.9em" }}>
-                    📬 Matrix Reminder
+                    {taskTypeLabel(task.type)}
                   </td>
                   <td style={{ padding: "8px", fontSize: "0.9em" }}>
                     <div style={{ fontWeight: "500" }}>{formatSchedule(task.schedule)}</div>
@@ -524,6 +535,7 @@ export default function ScheduledPage() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </Card>
 
@@ -602,9 +614,8 @@ function CreateTaskDialog({
   onClose: () => void;
   onSuccess: () => void;
 }) {
-  const [type, setType] = useState<"matrix_reminder" | "health_check">(
-    task?.type === "health_check" ? "health_check" : "matrix_reminder"
-  );
+  // Keep the task's own type when editing (e.g. older "auto_sync" tasks)
+  const [type, setType] = useState<string>(task?.type || "matrix_reminder");
   const [name, setName] = useState(task?.name || "");
   const [schedule, setSchedule] = useState(task?.schedule || "0 7 * * *");
   const [query, setQuery] = useState(task?.query || "");
@@ -710,7 +721,7 @@ function CreateTaskDialog({
               value={type}
               disabled={Boolean(task)}
               onChange={(e) => {
-                const next = e.target.value as "matrix_reminder" | "health_check";
+                const next = e.target.value;
                 setType(next);
                 if (next === "health_check" && !name) setName("App health check");
               }}
@@ -726,6 +737,9 @@ function CreateTaskDialog({
             >
               <option value="matrix_reminder">Ask the assistant (posts its answer)</option>
               <option value="health_check">App health check (posts only when something is broken)</option>
+              {!(type in TASK_TYPE_LABELS) || type === "auto_sync" ? (
+                <option value={type}>{taskTypeLabel(type)}</option>
+              ) : null}
             </select>
             {type === "health_check" && (
               <small style={{ color: "var(--text-secondary)" }}>

@@ -23,7 +23,7 @@ export default function CustomOcrConfiguration({
   isSaving,
 }: CustomOcrConfigurationProps) {
   return (
-    <Card title="Custom OCR Configuration">
+    <Card title="Vision Model (Document OCR)">
       <div className={styles.formGroup}>
         <label htmlFor="visionModel">Vision Model</label>
         <select
@@ -45,26 +45,9 @@ export default function CustomOcrConfiguration({
           )}
         </select>
         <p className={styles.helpText}>
-          Vision models can read images and PDFs. Look for models with
-          "vision", "vl", "llava", or "qwen2-vl" in their names.
-        </p>
-      </div>
-
-      <div className={styles.formGroup}>
-        <label>
-          <input
-            type="checkbox"
-            checked={customOcrEnabled}
-            onChange={(e) => onEnabledChange(e.target.checked)}
-            disabled={isSaving}
-            style={{ marginRight: "0.5rem" }}
-          />
-          Enable Custom OCR
-        </label>
-        <p className={styles.helpText}>
-          When enabled, you can use vision OCR on individual Paperless documents
-          from the Files page. Better for poor scans, handwriting, and complex
-          layouts.
+          Used by the document library to read scans and photos (OCR) and to
+          fill in each document's title, type, sender, date and tags. Look for
+          models with "vision", "vl", "llava" or "qwen2-vl" in their names.
         </p>
       </div>
 

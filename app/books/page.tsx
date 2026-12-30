@@ -281,7 +281,7 @@ export default function BooksPage() {
       <div className={docStyles.header}>
         <h1>Books</h1>
         <a
-          href="/config"
+          href="/config?tab=integrations"
           className={docStyles.button}
           title="Goodreads sync and CSV import"
         >

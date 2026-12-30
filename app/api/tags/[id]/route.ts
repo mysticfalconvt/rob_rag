@@ -48,12 +48,18 @@ export async function PATCH(
   try {
     await requireAuth(req);
     const { id } = await params;
-    const { name, status, color } = await req.json();
+    const { name, status, color, description } = await req.json();
 
     const updateData: any = {};
     if (name !== undefined) updateData.name = name.toLowerCase().trim();
     if (status !== undefined) updateData.status = status;
     if (color !== undefined) updateData.color = color;
+    if (description !== undefined) {
+      updateData.description =
+        typeof description === "string" && description.trim()
+          ? description.trim().slice(0, 300)
+          : null;
+    }
 
     const tag = await prisma.tag.update({
       where: { id },
