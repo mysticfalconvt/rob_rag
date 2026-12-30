@@ -1,92 +1,65 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { config } from "@/lib/config";
 import styles from "./page.module.css";
 
+/**
+ * Sign-in is handled entirely by Authentik. This page sends the browser
+ * straight to Authentik, unless the user just logged out or a sign-in error
+ * needs to be shown.
+ */
 export default function LoginPage() {
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
+  const [loggedOut, setLoggedOut] = useState(false);
+  const [loginHref, setLoginHref] = useState("/api/auth/login");
+  const [redirecting, setRedirecting] = useState(false);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
-    setIsLoading(true);
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const errorParam = params.get("error") || "";
+    const wasLoggedOut = params.has("loggedOut");
+    const returnTo = params.get("returnTo");
+    const href = returnTo
+      ? `/api/auth/login?returnTo=${encodeURIComponent(returnTo)}`
+      : "/api/auth/login";
 
-    try {
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      });
+    setError(errorParam);
+    setLoggedOut(wasLoggedOut);
+    setLoginHref(href);
 
-      if (res.ok) {
-        // Login successful, force full page reload to ensure session cookie is set
-        window.location.href = "/";
-      } else {
-        const data = await res.json();
-        setError(data.error || "Login failed");
-        setIsLoading(false);
-      }
-    } catch (err) {
-      setError("Network error");
-      setIsLoading(false);
+    if (!errorParam && !wasLoggedOut) {
+      setRedirecting(true);
+      window.location.replace(href);
     }
-  };
+  }, []);
 
   return (
     <div className={styles.container}>
       <div className={styles.loginBox}>
         <div className={styles.header}>
           <h1>{config.APP_NAME}</h1>
-          <p>Sign in to your account</p>
+          <p>
+            {redirecting
+              ? "Redirecting to Authentik…"
+              : loggedOut
+                ? "You have been signed out"
+                : "Sign in to your account"}
+          </p>
         </div>
 
-        <form onSubmit={handleSubmit} className={styles.form}>
+        <div className={styles.form}>
           {error && <div className={styles.error}>{error}</div>}
 
-          <div className={styles.field}>
-            <label htmlFor="email">Email</label>
-            <input
-              id="email"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              autoFocus
-              placeholder="admin@example.com"
-            />
-          </div>
-
-          <div className={styles.field}>
-            <label htmlFor="password">Password</label>
-            <input
-              id="password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              placeholder="••••••••"
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={isLoading}
+          <a
+            href={loginHref}
             className={styles.submitButton}
+            aria-disabled={redirecting}
+            onClick={() => setRedirecting(true)}
           >
-            {isLoading ? "Signing in..." : "Sign in"}
-          </button>
-        </form>
-
-        <div className={styles.footer}>
-          <p className={styles.hint}>
-            <i className="fas fa-info-circle"></i>
-            First time logging in? Use the admin credentials from your
-            environment configuration.
-          </p>
+            <i className="fas fa-right-to-bracket"></i>{" "}
+            {redirecting ? "Signing in…" : "Sign in with Authentik"}
+          </a>
         </div>
       </div>
     </div>

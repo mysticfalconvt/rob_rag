@@ -9,7 +9,6 @@ onlyBuiltDependencies:
   - '@prisma/client'
   - '@prisma/engines'
   - prisma
-  - bcrypt
   - esbuild
 ignoredBuiltDependencies:
   # sharp 0.33+ ships prebuilt binaries; its install script is not needed.

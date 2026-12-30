@@ -1,24 +1,5 @@
-import * as bcrypt from "bcrypt";
+import type { OidcIdentity } from "./oidc";
 import prisma from "./prisma";
-
-const SALT_ROUNDS = 12;
-
-/**
- * Hash a password using bcrypt
- */
-export async function hashPassword(password: string): Promise<string> {
-  return bcrypt.hash(password, SALT_ROUNDS);
-}
-
-/**
- * Verify a password against a hash
- */
-export async function verifyPassword(
-  password: string,
-  hash: string,
-): Promise<boolean> {
-  return bcrypt.compare(password, hash);
-}
 
 /**
  * Validate email format
@@ -29,82 +10,40 @@ export function isValidEmail(email: string): boolean {
 }
 
 /**
- * Validate password strength
- * - Minimum 8 characters
- * - At least one uppercase letter
- * - At least one lowercase letter
- * - At least one number
- */
-export function isValidPassword(password: string): {
-  valid: boolean;
-  errors: string[];
-} {
-  const errors: string[] = [];
-
-  if (password.length < 8) {
-    errors.push("Password must be at least 8 characters long");
-  }
-  if (!/[A-Z]/.test(password)) {
-    errors.push("Password must contain at least one uppercase letter");
-  }
-  if (!/[a-z]/.test(password)) {
-    errors.push("Password must contain at least one lowercase letter");
-  }
-  if (!/[0-9]/.test(password)) {
-    errors.push("Password must contain at least one number");
-  }
-
-  return {
-    valid: errors.length === 0,
-    errors,
-  };
-}
-
-/**
- * Create a new user (admin only operation)
+ * Create a new user. Users sign in through Authentik; a pre-created user is
+ * linked to their Authentik account by email on first login.
  */
 export async function createUser(data: {
   email: string;
   name: string;
-  password: string;
   role?: "admin" | "user";
   createdBy?: string;
+  authSubject?: string;
 }) {
-  const { email, name, password, role = "user", createdBy } = data;
+  const { email, name, role = "user", createdBy, authSubject } = data;
 
   // Validate email
   if (!isValidEmail(email)) {
     throw new Error("Invalid email format");
   }
 
-  // Validate password
-  const passwordValidation = isValidPassword(password);
-  if (!passwordValidation.valid) {
-    throw new Error(
-      `Password validation failed: ${passwordValidation.errors.join(", ")}`,
-    );
-  }
-
   // Check if user already exists
-  const existingUser = await prisma.authUser.findUnique({
-    where: { email },
+  const existingUser = await prisma.authUser.findFirst({
+    where: { email: { equals: email, mode: "insensitive" } },
   });
 
   if (existingUser) {
     throw new Error("User with this email already exists");
   }
 
-  // Hash password
-  const passwordHash = await hashPassword(password);
-
   // Create user
   const user = await prisma.authUser.create({
     data: {
       email,
       name,
-      passwordHash,
       role,
       createdBy,
+      authSubject,
     },
     select: {
       id: true,
@@ -139,73 +78,89 @@ export async function createUser(data: {
 }
 
 /**
- * Authenticate a user by email and password
+ * Find or provision the local user for an Authentik identity.
+ *
+ * Matching order: Authentik subject (stable id), then email for a local user
+ * not yet linked to any Authentik account. Returns null when the user is
+ * inactive or auto-provisioning is disabled and no match exists.
  */
-export async function authenticateUser(email: string, password: string) {
-  // Find user by email
-  const user = await prisma.authUser.findUnique({
-    where: { email },
+export async function resolveOidcUser(identity: OidcIdentity) {
+  const select = {
+    id: true,
+    email: true,
+    name: true,
+    role: true,
+    isActive: true,
+  } as const;
+
+  let user = await prisma.authUser.findUnique({
+    where: { authSubject: identity.sub },
+    select,
   });
 
   if (!user) {
-    return null;
-  }
-
-  // Check if user is active
-  if (!user.isActive) {
-    return null; // Don't reveal account status
-  }
-
-  // Verify password
-  const isValid = await verifyPassword(password, user.passwordHash);
-  if (!isValid) {
-    return null;
-  }
-
-  // Return user without password hash
-  const { passwordHash, ...userWithoutPassword } = user;
-  return userWithoutPassword;
-}
-
-/**
- * Get or create the initial admin user from environment variables
- */
-export async function ensureAdminUser() {
-  // Check if any users exist
-  const userCount = await prisma.authUser.count();
-  if (userCount > 0) {
-    return null; // Users already exist
-  }
-
-  // Get admin credentials from environment
-  const adminEmail = process.env.ADMIN_EMAIL;
-  const adminPassword = process.env.ADMIN_PASSWORD;
-  const adminName = process.env.ADMIN_NAME || "Administrator";
-
-  if (!adminEmail || !adminPassword) {
-    console.warn(
-      "⚠️  No users exist and ADMIN_EMAIL/ADMIN_PASSWORD not set in environment variables",
-    );
-    return null;
-  }
-
-  console.log("👤 Creating initial admin user:", adminEmail);
-
-  // Create admin user
-  try {
-    const admin = await createUser({
-      email: adminEmail,
-      name: adminName,
-      password: adminPassword,
-      role: "admin",
+    const byEmail = await prisma.authUser.findFirst({
+      where: {
+        email: { equals: identity.email, mode: "insensitive" },
+        authSubject: null,
+      },
+      select,
     });
-
-    console.log("✅ Admin user created successfully");
-    return admin;
-  } catch (error) {
-    console.error("❌ Failed to create admin user:", error);
-    throw error;
+    if (byEmail) {
+      user = await prisma.authUser.update({
+        where: { id: byEmail.id },
+        data: { authSubject: identity.sub },
+        select,
+      });
+      console.log(`[Auth] Linked ${user.email} to Authentik subject`);
+    }
   }
+
+  if (!user) {
+    if (process.env.AUTHENTIK_AUTO_PROVISION === "false") return null;
+    const adminCount = await prisma.authUser.count({
+      where: { role: "admin" },
+    });
+    const isBootstrapAdmin =
+      adminCount === 0 ||
+      (!!process.env.ADMIN_EMAIL &&
+        process.env.ADMIN_EMAIL.toLowerCase() === identity.email.toLowerCase());
+    user = await createUser({
+      email: identity.email,
+      name: identity.name,
+      role: isBootstrapAdmin ? "admin" : "user",
+      authSubject: identity.sub,
+    });
+    console.log(
+      `[Auth] Provisioned ${user.email} (${user.role}) from Authentik`,
+    );
+  }
+
+  if (!user.isActive) return null;
+
+  // Keep role and email in sync with Authentik
+  const updates: { role?: string; email?: string } = {};
+  const adminGroup = process.env.AUTHENTIK_ADMIN_GROUP;
+  if (adminGroup) {
+    const role = identity.groups.includes(adminGroup) ? "admin" : "user";
+    if (role !== user.role) updates.role = role;
+  }
+  if (identity.email.toLowerCase() !== user.email.toLowerCase()) {
+    const taken = await prisma.authUser.findFirst({
+      where: { email: { equals: identity.email, mode: "insensitive" } },
+      select: { id: true },
+    });
+    if (!taken) updates.email = identity.email;
+  }
+  if (Object.keys(updates).length > 0) {
+    user = await prisma.authUser.update({
+      where: { id: user.id },
+      data: updates,
+      select,
+    });
+  }
+
+  return user;
 }
 
 /**

@@ -12,7 +12,7 @@ A self-hosted RAG (Retrieval-Augmented Generation) application built with Next.j
 - **Vision OCR**: Process scanned PDFs using a vision model to produce searchable markdown
 - **Global Tagging**: Auto-generate tags via LLM analysis with an approval workflow; tags boost search relevance
 - **Background Scheduling**: Unified daily sync for all external data sources, cron-based reminders, and task execution tracking
-- **Authentication**: Session-based auth with role-based access (admin/user) and CSRF protection
+- **Authentication**: Authentik single sign-on (OIDC) with role-based access (admin/user) and CSRF protection
 - **File Management**: Browse, upload, and manage indexed documents through a web interface
 - **Real-time Updates**: Automatic file watching and re-indexing on changes
 - **Web Search**: Integrates with SearXNG and Perplexica for web-augmented answers
@@ -26,7 +26,7 @@ A self-hosted RAG (Retrieval-Augmented Generation) application built with Next.j
 - **LLM**: LM Studio (local inference API)
 - **Embeddings**: LM Studio API (default: nomic-embed-text, 1024 dimensions)
 - **Chat Orchestration**: LangChain
-- **Auth**: iron-session with bcrypt
+- **Auth**: Authentik (OpenID Connect) + iron-session
 - **File Watching**: chokidar
 - **Document Processing**: pdf-parse, mammoth, gray-matter, pdf2pic
 - **OCR**: GraphicsMagick + Ghostscript + vision model
@@ -71,10 +71,16 @@ APP_NAME=RobRAG
 DOCUMENTS_FOLDER_PATH=./documents
 SESSION_SECRET=<openssl rand -base64 32>
 
-# Admin User (auto-created on first launch)
-ADMIN_EMAIL=admin@example.com
-ADMIN_PASSWORD=changeme
-ADMIN_NAME=Administrator
+# Authentik SSO (the only login method)
+# In Authentik: create an OAuth2/OpenID provider (confidential client, scopes
+# openid/email/profile) with redirect URI ${APP_URL}/api/auth/callback
+APP_URL=https://rag.example.com
+SESSION_SECURE=true
+AUTHENTIK_ISSUER=https://auth.example.com/application/o/robrag/
+AUTHENTIK_CLIENT_ID=...
+AUTHENTIK_CLIENT_SECRET=...
+AUTHENTIK_ADMIN_GROUP=           # optional: group members become admins
+ADMIN_EMAIL=admin@example.com    # optional: made admin on first sign-in
 
 # Webhooks & Internal Auth
 WEBHOOK_SECRET=<openssl rand -hex 32>

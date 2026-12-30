@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin, requireAuth } from "@/lib/session";
 import prisma from "@/lib/prisma";
-import { hashPassword } from "@/lib/auth";
 
 // PATCH /api/auth/users/[id] - Update user (admin or self)
 export async function PATCH(
@@ -35,45 +34,6 @@ export async function PATCH(
     if (body.userBio !== undefined) updateData.userBio = body.userBio;
     if (body.userPreferences !== undefined) {
       updateData.userPreferences = JSON.stringify(body.userPreferences);
-    }
-
-    // Password change (requires current password for self, not required for admin)
-    if (body.password !== undefined) {
-      if (!isAdmin) {
-        // User changing own password - require current password
-        if (!body.currentPassword) {
-          return NextResponse.json(
-            { error: "Current password required" },
-            { status: 400 },
-          );
-        }
-
-        // Verify current password
-        const user = await prisma.authUser.findUnique({
-          where: { id: userId },
-        });
-
-        if (!user) {
-          return NextResponse.json(
-            { error: "User not found" },
-            { status: 404 },
-          );
-        }
-
-        const bcrypt = await import("bcrypt");
-        const isValid = await bcrypt.compare(
-          body.currentPassword,
-          user.passwordHash,
-        );
-        if (!isValid) {
-          return NextResponse.json(
-            { error: "Current password is incorrect" },
-            { status: 401 },
-          );
-        }
-      }
-
-      updateData.passwordHash = await hashPassword(body.password);
     }
 
     // Update user

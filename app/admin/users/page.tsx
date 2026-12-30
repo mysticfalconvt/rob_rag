@@ -45,11 +45,6 @@ export default function UserManagementPage() {
   const [error, setError] = useState("");
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
-  const [showResetPasswordModal, setShowResetPasswordModal] = useState(false);
-  const [resetPasswordUserId, setResetPasswordUserId] = useState<string>("");
-  const [resetPasswordUserName, setResetPasswordUserName] =
-    useState<string>("");
-  const [newPassword, setNewPassword] = useState("");
   const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
   const [expandedConversationsUserId, setExpandedConversationsUserId] =
     useState<string | null>(null);
@@ -58,7 +53,6 @@ export default function UserManagementPage() {
   const [formData, setFormData] = useState({
     email: "",
     name: "",
-    password: "",
     role: "user",
   });
 
@@ -139,7 +133,7 @@ export default function UserManagementPage() {
 
       if (res.ok) {
         setShowCreateModal(false);
-        setFormData({ email: "", name: "", password: "", role: "user" });
+        setFormData({ email: "", name: "", role: "user" });
         await loadUsers();
       } else {
         const data = await res.json();
@@ -191,42 +185,6 @@ export default function UserManagementPage() {
       }
     } catch (err) {
       setError("Network error deleting user");
-    }
-  };
-
-  const handleOpenResetPassword = (userId: string, userName: string) => {
-    setResetPasswordUserId(userId);
-    setResetPasswordUserName(userName);
-    setNewPassword("");
-    setShowResetPasswordModal(true);
-  };
-
-  const handleResetPassword = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
-
-    if (newPassword.length < 8) {
-      setError("Password must be at least 8 characters");
-      return;
-    }
-
-    try {
-      const res = await fetch(`/api/auth/users/${resetPasswordUserId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password: newPassword }),
-      });
-
-      if (res.ok) {
-        setShowResetPasswordModal(false);
-        setNewPassword("");
-        alert(`✅ Password reset successfully for ${resetPasswordUserName}`);
-      } else {
-        const data = await res.json();
-        setError(data.error || "Failed to reset password");
-      }
-    } catch (err) {
-      setError("Network error resetting password");
     }
   };
 
@@ -358,13 +316,6 @@ export default function UserManagementPage() {
                     </div>
                   </div>
                   <div className={styles.userActions}>
-                    <button
-                      className={styles.actionButton}
-                      onClick={() => handleOpenResetPassword(u.id, u.name)}
-                      title="Reset password"
-                    >
-                      <i className="fas fa-key"></i>
-                    </button>
                     <button
                       className={styles.actionButton}
                       onClick={() => handleToggleActive(u.id, u.isActive)}
@@ -571,23 +522,10 @@ export default function UserManagementPage() {
                 />
               </div>
 
-              <div className={styles.field}>
-                <label htmlFor="password">Password</label>
-                <input
-                  id="password"
-                  type="password"
-                  value={formData.password}
-                  onChange={(e) =>
-                    setFormData({ ...formData, password: e.target.value })
-                  }
-                  required
-                  minLength={8}
-                />
-                <small>
-                  Minimum 8 characters, must include uppercase, lowercase, and
-                  number
-                </small>
-              </div>
+              <small>
+                The user signs in with Authentik. Their account is linked by
+                email on first sign-in.
+              </small>
 
               <div className={styles.field}>
                 <label htmlFor="role">Role</label>
@@ -613,58 +551,6 @@ export default function UserManagementPage() {
                 </button>
                 <button type="submit" className={styles.submitButton}>
                   Create User
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {showResetPasswordModal && (
-        <div
-          className={styles.modal}
-          onClick={() => setShowResetPasswordModal(false)}
-        >
-          <div
-            className={styles.modalContent}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2>Reset Password for {resetPasswordUserName}</h2>
-            <form onSubmit={handleResetPassword}>
-              <div className={styles.field}>
-                <label htmlFor="newPassword">New Password</label>
-                <input
-                  id="newPassword"
-                  type="password"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  required
-                  minLength={8}
-                  autoFocus
-                  placeholder="Enter new password"
-                />
-                <small>
-                  Minimum 8 characters, must include uppercase, lowercase, and
-                  number
-                </small>
-              </div>
-
-              {error && <div className={styles.error}>{error}</div>}
-
-              <div className={styles.modalActions}>
-                <button
-                  type="button"
-                  className={styles.cancelButton}
-                  onClick={() => {
-                    setShowResetPasswordModal(false);
-                    setNewPassword("");
-                    setError("");
-                  }}
-                >
-                  Cancel
-                </button>
-                <button type="submit" className={styles.submitButton}>
-                  Reset Password
                 </button>
               </div>
             </form>

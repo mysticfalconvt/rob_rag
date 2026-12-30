@@ -88,12 +88,12 @@ export async function POST(req: NextRequest) {
   try {
     const session = await requireAdmin(req);
 
-    const { email, name, password, role = "user" } = await req.json();
+    const { email, name, role = "user" } = await req.json();
 
-    // Validate input
-    if (!email || !name || !password) {
+    // Validate input. The user signs in through Authentik and is linked by email.
+    if (!email || !name) {
       return NextResponse.json(
-        { error: "Email, name, and password are required" },
+        { error: "Email and name are required" },
         { status: 400 },
       );
     }
@@ -110,7 +110,6 @@ export async function POST(req: NextRequest) {
     const user = await createUser({
       email,
       name,
-      password,
       role,
       createdBy: session.user.id,
     });
@@ -137,7 +136,7 @@ export async function POST(req: NextRequest) {
       if (error.message.includes("already exists")) {
         return NextResponse.json({ error: error.message }, { status: 409 });
       }
-      if (error.message.includes("validation")) {
+      if (error.message.includes("Invalid email")) {
         return NextResponse.json({ error: error.message }, { status: 400 });
       }
     }

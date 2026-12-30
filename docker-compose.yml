@@ -18,9 +18,13 @@ services:
       - APP_NAME=${APP_NAME:-RobRAG}
       - USER_TIMEZONE=${USER_TIMEZONE:-America/New_York}
       - ADMIN_EMAIL=${ADMIN_EMAIL}
-      - ADMIN_PASSWORD=${ADMIN_PASSWORD}
-      - ADMIN_NAME=${ADMIN_NAME}
       - SESSION_SECRET=${SESSION_SECRET}
+      - SESSION_SECURE=${SESSION_SECURE:-true}
+      - APP_URL=${APP_URL}
+      - AUTHENTIK_ISSUER=${AUTHENTIK_ISSUER}
+      - AUTHENTIK_CLIENT_ID=${AUTHENTIK_CLIENT_ID}
+      - AUTHENTIK_CLIENT_SECRET=${AUTHENTIK_CLIENT_SECRET}
+      - AUTHENTIK_ADMIN_GROUP=${AUTHENTIK_ADMIN_GROUP:-}
     volumes:
       - /mnt/user/appdata/rob_rag/app/documents:/app/documents
       - /mnt/user/MiscStorage/sync/Sync/Obsidian/Robs Info:/app/documents/Sync Files/obsidian

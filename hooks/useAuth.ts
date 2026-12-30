@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 
 export interface User {
   id: string;
@@ -12,7 +11,6 @@ export function useAuth() {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
-  const router = useRouter();
 
   const checkSession = async () => {
     try {
@@ -43,35 +41,14 @@ export function useAuth() {
     checkSession();
   }, []);
 
-  const login = async (email: string, password: string) => {
-    try {
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        setUser(data.user);
-        setIsAuthenticated(true);
-        return { success: true };
-      } else {
-        const error = await res.json();
-        return { success: false, error: error.error || "Login failed" };
-      }
-    } catch (error) {
-      console.error("Login error:", error);
-      return { success: false, error: "Network error" };
-    }
-  };
-
   const logout = async () => {
     try {
-      await fetch("/api/auth/logout", { method: "POST" });
+      const res = await fetch("/api/auth/logout", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
       setUser(null);
       setIsAuthenticated(false);
-      router.push("/login");
+      // End the Authentik session too, otherwise the next visit signs straight back in
+      window.location.href = data.redirectUrl || "/login?loggedOut=1";
     } catch (error) {
       console.error("Logout error:", error);
     }
@@ -84,7 +61,6 @@ export function useAuth() {
     isLoading,
     isAuthenticated,
     isAdmin,
-    login,
     logout,
     refreshSession: checkSession,
   };
