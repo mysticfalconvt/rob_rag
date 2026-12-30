@@ -254,6 +254,8 @@ model GoodreadsSource {
   userId       String        @unique
   rssFeedUrl   String
   lastSyncedAt DateTime?
+  /// Last cover backfill (sorted widget pulls for books without a cover)
+  coversCheckedAt DateTime?
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   user         GoodreadsUser @relation(fields: [userId], references: [id], onDelete: Cascade)

@@ -118,6 +118,7 @@ async function fetchView(
   profileId: string,
   shelf: string,
   sort: string,
+  options: { numBooks?: number; order?: "a" | "d" } = {},
 ): Promise<WidgetBook[]> {
   // Use the same URL shape as Goodreads' own embed code (titled path plus a
   // widget_id). The bare /custom_widget/<id> form ignores shelf and sort and
@@ -125,8 +126,8 @@ async function fetchView(
   const params = new URLSearchParams({
     cover_position: "left",
     cover_size: "small",
-    num_books: "20",
-    order: "d",
+    num_books: String(options.numBooks ?? 20),
+    order: options.order ?? "d",
     shelf,
     show_author: "1",
     show_cover: "1",
@@ -136,7 +137,7 @@ async function fetchView(
     show_title: "1",
     sort,
     widget_bg_transparent: "",
-    widget_id: `${Date.now()}${VIEWS.findIndex((v) => v.shelf === shelf && v.sort === sort)}`,
+    widget_id: `${Date.now()}${Math.floor(Math.random() * 1000)}`,
   });
   const title = encodeURIComponent(`bookshelf: ${shelf}`);
   const res = await fetch(`${WIDGET_URL}/${profileId}.${title}?${params}`, {
@@ -321,6 +322,114 @@ export interface GoodreadsSyncResult {
   created: number;
   updated: number;
   indexed: number;
+  /** Covers filled in by the weekly backfill (0 when it didn't run) */
+  covers: number;
+}
+
+/** How often the cover backfill may run per profile */
+const COVER_BACKFILL_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Sorted views for the cover backfill. The widget returns at most 100 books
+ * per request, but each sort order reaches a different 100, so together they
+ * cover most of a shelf. Covers come from Goodreads itself (no other service).
+ */
+const COVER_VIEWS: Array<{ shelf: string; sort: string; order: "a" | "d" }> = [
+  ...(
+    [
+      ["date_read", "d"],
+      ["date_read", "a"],
+      ["date_added", "d"],
+      ["date_added", "a"],
+      ["title", "a"],
+      ["title", "d"],
+      ["author", "a"],
+      ["author", "d"],
+      ["rating", "d"],
+      ["rating", "a"],
+      ["num_pages", "d"],
+      ["num_pages", "a"],
+      ["avg_rating", "d"],
+      ["avg_rating", "a"],
+      ["date_pub", "d"],
+      ["date_pub", "a"],
+    ] as const
+  ).map(([sort, order]) => ({ shelf: "read", sort, order })),
+  ...(["currently-reading", "to-read"] as const).flatMap((shelf) =>
+    (["d", "a"] as const).flatMap((order) => [
+      { shelf, sort: "date_added", order },
+      { shelf, sort: "title", order },
+    ]),
+  ),
+];
+
+/**
+ * Fill in missing covers (books from the CSV export have none, and the daily
+ * sync only sees the 20 most recent per shelf). Runs at most weekly per
+ * profile and only while some books lack a cover; stops once all have one.
+ */
+export async function backfillGoodreadsCovers(
+  userId: string,
+  profileId: string,
+  options: { force?: boolean; delayMs?: number } = {},
+): Promise<number> {
+  const source = await prisma.goodreadsSource.findFirst({ where: { userId } });
+  if (!source) return 0;
+  if (
+    !options.force &&
+    source.coversCheckedAt &&
+    Date.now() - source.coversCheckedAt.getTime() < COVER_BACKFILL_INTERVAL_MS
+  ) {
+    return 0;
+  }
+  const missing = await prisma.goodreadsBook.findMany({
+    where: { userId, imageUrl: null },
+    select: { id: true, goodreadsBookId: true, title: true, author: true },
+  });
+  let filled = 0;
+  if (missing.length) {
+    const byId = new Map(missing.map((b) => [b.goodreadsBookId, b]));
+    const byTitle = new Map(
+      missing.map((b) => [`${normalize(b.title)}|${normalize(b.author)}`, b]),
+    );
+    const done = new Set<string>();
+    for (const view of COVER_VIEWS) {
+      if (done.size === missing.length) break;
+      let books: WidgetBook[];
+      try {
+        books = await fetchView(profileId, view.shelf, view.sort, {
+          numBooks: 100,
+          order: view.order,
+        });
+      } catch (error) {
+        console.warn(
+          `[Goodreads] Cover backfill stopped: ${error instanceof Error ? error.message : error}`,
+        );
+        break;
+      }
+      for (const book of books) {
+        if (!book.imageUrl) continue;
+        const match =
+          (book.goodreadsBookId && byId.get(book.goodreadsBookId)) ||
+          byId.get(`review-${book.reviewId}`) ||
+          byTitle.get(`${normalize(book.title)}|${normalize(book.author)}`);
+        if (!match || done.has(match.id)) continue;
+        await prisma.goodreadsBook.update({
+          where: { id: match.id },
+          data: { imageUrl: book.imageUrl },
+        });
+        done.add(match.id);
+        filled++;
+      }
+      // Be gentle with Goodreads between requests
+      await new Promise((r) => setTimeout(r, options.delayMs ?? 750));
+    }
+  }
+  await prisma.goodreadsSource.update({
+    where: { id: source.id },
+    data: { coversCheckedAt: new Date() },
+  });
+  return filled;
 }
 
 /**
@@ -411,5 +520,12 @@ export async function syncGoodreadsUser(
     data: { lastSyncedAt: new Date() },
   });
   const indexed = await indexGoodreadsBooks(userId);
-  return { fetched: books.length, created, updated, indexed };
+  const covers = await backfillGoodreadsCovers(userId, profileId).catch(
+    (error) => {
+      console.warn("[Goodreads] Cover backfill failed:", error);
+      return 0;
+    },
+  );
+  if (covers) console.log(`[Goodreads] Filled in ${covers} book covers`);
+  return { fetched: books.length, created, updated, indexed, covers };
 }
