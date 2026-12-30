@@ -137,7 +137,7 @@ export default function StatusPage() {
       if (res.ok) {
         const data = await res.json();
         alert(
-          `✅ Scan complete!\nNotes & files: ${data.localIndexed} indexed, ${data.localDeleted} removed\nPaperless: ${data.paperlessIndexed} indexed, ${data.paperlessDeleted} removed`,
+          `✅ Scan complete!\nNotes & files: ${data.localIndexed} indexed, ${data.localDeleted} removed`,
         );
         await fetchStatus();
       } else {
@@ -154,7 +154,7 @@ export default function StatusPage() {
   const handleForceReindexAll = async () => {
     const confirmed = confirm(
       "⚠️ Rebuild index\n\n" +
-        "This clears the notes, files, Paperless and Goodreads index and rebuilds it from scratch. Library documents and calendar events are kept.\n" +
+        "This clears the notes, files and Goodreads index and rebuilds it from scratch. Library documents and calendar events are kept.\n" +
         "This may take several minutes depending on the number of files.\n\n" +
         "Are you sure you want to continue?",
     );
@@ -216,8 +216,8 @@ export default function StatusPage() {
         if (data.goodreads !== undefined) {
           message += `Goodreads: ${data.goodreads} books indexed\n`;
         }
-        if (data.paperless !== undefined) {
-          message += `Paperless: ${data.paperless} documents indexed\n`;
+        if (data.paperlessImportStarted) {
+          message += "Paperless: importing new documents into the library\n";
         }
 
         alert(message);
@@ -290,8 +290,6 @@ export default function StatusPage() {
           <>
             <ScanCard
               files={count("files")}
-              paperlessDocuments={count("paperless")}
-              paperlessEnabled={status.paperlessEnabled}
               goodreadsBooks={count("goodreads")}
               isScanning={isScanning}
               onScanSource={handleScanSource}
@@ -302,8 +300,6 @@ export default function StatusPage() {
             <ReindexCard
               documents={count("document")}
               files={count("files")}
-              paperlessDocuments={count("paperless")}
-              paperlessEnabled={status.paperlessEnabled}
               goodreadsBooks={count("goodreads")}
               calendarEvents={count("google-calendar")}
               isReindexing={isReindexing}

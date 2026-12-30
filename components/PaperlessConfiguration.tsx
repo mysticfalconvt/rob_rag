@@ -64,7 +64,8 @@ export default function PaperlessConfiguration({
           disabled={isSaving}
         />
         <small className={styles.helpText}>
-          Public URL for browser links (leave empty to use API URL)
+          Public URL, tried when the API URL is refused (for example by
+          Paperless ALLOWED_HOSTS)
         </small>
       </div>
 
@@ -89,13 +90,13 @@ export default function PaperlessConfiguration({
             onChange={(e) => onEnabledChange(e.target.checked)}
             disabled={isSaving}
           />{" "}
-          Search Paperless documents that aren&apos;t imported yet
+          Import new Paperless documents every night
         </label>
         <p className={styles.helpText}>
-          The URL and token are also used by Documents → Manage → Import from
-          Paperless, which moves documents into the library (with better OCR
-          and tagging). This checkbox only controls searching documents still
-          in Paperless.
+          Paperless documents are imported into the document library (with
+          its OCR and tagging). Run the first import from Documents → Manage →
+          Import from Paperless; with this on, the daily sync then imports
+          anything new added to Paperless.
         </p>
       </div>
 

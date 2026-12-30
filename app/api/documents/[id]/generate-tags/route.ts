@@ -60,16 +60,7 @@ export async function POST(
     let content = "";
     let summary = file.documentSummary || "";
 
-    if (file.source === "custom_ocr" && file.ocrOutputPath) {
-      const fs = await import("node:fs/promises");
-      content = await fs.readFile(file.ocrOutputPath, "utf-8");
-    } else if (file.source === "paperless" && file.paperlessId) {
-      const { getPaperlessClient } = await import("@/lib/paperless");
-      const client = await getPaperlessClient();
-      if (client) {
-        content = await client.getDocumentContent(file.paperlessId);
-      }
-    } else if (file.source === "goodreads") {
+    if (file.source === "goodreads") {
       // Extract from goodreads book
       const bookId = file.filePath.split("/").pop();
       if (bookId) {

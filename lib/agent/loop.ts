@@ -33,8 +33,6 @@ function toolLabel(name: string, args: any): string {
 
   if (name === "search_knowledge_base")
     return `Searching your knowledge base${suffix}`;
-  if (name.startsWith("search_paperless"))
-    return `Searching Paperless documents${suffix}`;
   if (name.startsWith("search_goodreads"))
     return `Searching your books${suffix}`;
   if (name === "search_uploaded_files" || name === "search_files_by_type")

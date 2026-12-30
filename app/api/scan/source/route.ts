@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { scanAllFiles, scanPaperlessDocuments } from "@/lib/indexer";
+import { scanAllFiles } from "@/lib/indexer";
 import prisma from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
 
@@ -27,17 +27,6 @@ export async function POST(request: NextRequest) {
           deleted: allFilesResult.localDeleted,
         };
         message = `Scanned local files: ${result.indexed} indexed, ${result.deleted} deleted`;
-        break;
-      }
-
-      case "paperless": {
-        // Scan Paperless documents only
-        const paperlessResult = await scanPaperlessDocuments();
-        result = {
-          indexed: paperlessResult.indexedCount,
-          deleted: paperlessResult.deletedCount,
-        };
-        message = `Scanned Paperless: ${result.indexed} indexed, ${result.deleted} deleted`;
         break;
       }
 
@@ -156,7 +145,7 @@ export async function POST(request: NextRequest) {
       default:
         return NextResponse.json(
           {
-            error: `Invalid source: ${source}. Valid sources: local, uploaded, paperless, goodreads`,
+            error: `Invalid source: ${source}. Valid sources: local, uploaded, goodreads`,
           },
           { status: 400 },
         );

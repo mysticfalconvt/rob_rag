@@ -4,8 +4,6 @@ import styles from "./ScanCard.module.css";
 
 interface ScanCardProps {
   files?: number;
-  paperlessDocuments?: number;
-  paperlessEnabled?: boolean;
   goodreadsBooks?: number;
   isScanning: string | null;
   onScanSource: (source: string, label: string) => void;
@@ -16,8 +14,6 @@ interface ScanCardProps {
 /** Incremental scans: pick up new and changed items only. */
 export default function ScanCard({
   files,
-  paperlessDocuments,
-  paperlessEnabled,
   goodreadsBooks,
   isScanning,
   onScanSource,
@@ -75,13 +71,6 @@ export default function ScanCard({
             "fa-sticky-note",
             `Notes & files${files !== undefined ? ` (${files})` : ""}`,
           )}
-          {paperlessEnabled &&
-            button(
-              "paperless",
-              "Paperless",
-              "fa-file-archive",
-              `Paperless, not yet imported${paperlessDocuments !== undefined ? ` (${paperlessDocuments})` : ""}`,
-            )}
           {goodreadsBooks !== undefined &&
             goodreadsBooks > 0 &&
             button(
@@ -96,7 +85,7 @@ export default function ScanCard({
       <div className={styles.section}>
         <h3>Rebuild</h3>
         <p className={styles.description}>
-          Clears and rebuilds the notes, files, Paperless and Goodreads index.
+          Clears and rebuilds the notes, files and Goodreads index.
           Library documents and calendar events are kept (use Reindex by Source
           for those).
         </p>

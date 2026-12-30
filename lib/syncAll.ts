@@ -1,6 +1,9 @@
 import prisma from "./prisma";
 import { syncCalendarEvents, indexCalendarEvents } from "./googleCalendar";
-import { scanPaperlessDocuments, cleanupStaleFileIndexes } from "./indexer";
+import { cleanupStaleFileIndexes } from "./indexer";
+import { PAPERLESS_IMPORT_JOB } from "./documents/paperlessImport";
+import { enqueueJob } from "./jobs/queue";
+import { isStorageConfigured } from "./storage";
 import { syncGoodreadsUser } from "./goodreadsWidget";
 import { refreshGmailTokens } from "./email/gmailProvider";
 import { EmailAccountData } from "./email/types";
@@ -8,8 +11,40 @@ import { EmailAccountData } from "./email/types";
 interface SyncResult {
   calendar: number;
   goodreads: number;
-  paperless: number;
+  paperlessImportStarted: boolean;
   staleFilesRemoved: number;
+}
+
+/**
+ * Queue an import of Paperless documents not yet in the library, when
+ * Paperless is set up and nightly import is on. The import skips documents
+ * already imported, so this only picks up new ones.
+ */
+async function startPaperlessImport(): Promise<boolean> {
+  const settings = await prisma.settings.findFirst({
+    select: {
+      paperlessEnabled: true,
+      paperlessApiToken: true,
+      paperlessUrl: true,
+      paperlessExternalUrl: true,
+    },
+  });
+  if (
+    !settings?.paperlessEnabled ||
+    !settings.paperlessApiToken ||
+    !(settings.paperlessUrl || settings.paperlessExternalUrl)
+  ) {
+    return false;
+  }
+  if (!isStorageConfigured()) {
+    throw new Error("Document storage (S3) is not configured");
+  }
+  await enqueueJob(
+    PAPERLESS_IMPORT_JOB,
+    {},
+    { dedupeKey: PAPERLESS_IMPORT_JOB, maxAttempts: 1 },
+  );
+  return true;
 }
 
 /**
@@ -22,7 +57,7 @@ export async function syncAllDataSources(): Promise<SyncResult> {
   const result: SyncResult = {
     calendar: 0,
     goodreads: 0,
-    paperless: 0,
+    paperlessImportStarted: false,
     staleFilesRemoved: 0,
   };
 
@@ -73,15 +108,15 @@ export async function syncAllDataSources(): Promise<SyncResult> {
     errors.push(`Goodreads: ${errorMsg}`);
   }
 
-  // 3. Sync Paperless
+  // 3. Import new Paperless documents into the library
   try {
-    console.log("[Sync All] Syncing Paperless...");
-    const paperlessResult = await scanPaperlessDocuments();
-    result.paperless = paperlessResult.indexedCount;
-    console.log(`[Sync All] Paperless: ${paperlessResult.indexedCount} documents indexed`);
+    result.paperlessImportStarted = await startPaperlessImport();
+    if (result.paperlessImportStarted) {
+      console.log("[Sync All] Paperless: import of new documents queued");
+    }
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : "Unknown error";
-    console.error("[Sync All] Paperless sync failed:", errorMsg);
+    console.error("[Sync All] Paperless import failed to start:", errorMsg);
     errors.push(`Paperless: ${errorMsg}`);
   }
 

@@ -11,7 +11,6 @@ import { emailPlugin } from "./emailPlugin";
 import { filesPlugin } from "./filesPlugin";
 import { githubPlugin } from "./githubPlugin";
 import { goodreadsPlugin } from "./goodreadsPlugin";
-import { paperlessPlugin } from "./paperlessPlugin";
 import { todoPlugin } from "./todoPlugin";
 import { weatherPlugin } from "./weatherPlugin";
 
@@ -22,7 +21,6 @@ import { weatherPlugin } from "./weatherPlugin";
 const ALL_PLUGINS = [
   documentsPlugin,
   goodreadsPlugin,
-  paperlessPlugin,
   filesPlugin,
   calendarPlugin,
   emailPlugin,
@@ -70,7 +68,6 @@ export { dataSourceRegistry };
 export {
   documentsPlugin,
   goodreadsPlugin,
-  paperlessPlugin,
   filesPlugin,
   calendarPlugin,
   emailPlugin,

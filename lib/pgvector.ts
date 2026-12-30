@@ -58,9 +58,7 @@ export function embeddingToSql(embedding: number[]): string {
 }
 
 /**
- * Build WHERE clause that respects custom OCR overrides
- * When a paperless doc has custom OCR, we want to exclude the paperless version
- * and only show the custom_ocr version
+ * Build the WHERE clause for a source filter
  * @param filePathFilter - Optional: restrict results to this document path only
  */
 function buildSourceWhereClause(
@@ -97,18 +95,6 @@ function buildSourceWhereClause(
       conditions.push(`source = ${quote(sourceFilter)}`);
     }
   }
-
-  // IMPORTANT: Exclude paperless docs that have been converted to custom OCR
-  // Since custom OCR docs now have source='custom_ocr', we don't need the complex check
-  // Just ensure we don't show old paperless chunks if the file has been converted
-  conditions.push(`
-    (source != 'paperless' OR
-     NOT EXISTS (
-       SELECT 1 FROM "IndexedFile"
-       WHERE "IndexedFile"."filePath" = "DocumentChunk"."filePath"
-       AND "IndexedFile"."source" = 'custom_ocr'
-     ))
-  `);
 
   return conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
 }
@@ -388,17 +374,6 @@ export async function hybridSearch(
   if (filters.author) {
     conditions.push(`"bookAuthor" ILIKE '%${filters.author}%'`);
   }
-
-  // IMPORTANT: Exclude paperless docs that have custom OCR versions
-  conditions.push(`
-    (source != 'paperless' OR
-     NOT EXISTS (
-       SELECT 1 FROM "IndexedFile"
-       WHERE "IndexedFile"."filePath" = "DocumentChunk"."filePath"
-       AND "IndexedFile"."useCustomOcr" = true
-       AND "IndexedFile"."sourceOverride" = 'custom_ocr'
-     ))
-  `);
 
   const whereClause =
     conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";

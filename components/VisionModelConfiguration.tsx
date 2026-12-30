@@ -3,25 +3,21 @@
 import Card from "./Card";
 import styles from "./ModelConfiguration.module.css";
 
-interface CustomOcrConfigurationProps {
+interface VisionModelConfigurationProps {
   visionModels: string[];
   selectedVisionModel: string;
-  customOcrEnabled: boolean;
   onVisionModelChange: (model: string) => void;
-  onEnabledChange: (enabled: boolean) => void;
   onSave: () => void;
   isSaving: boolean;
 }
 
-export default function CustomOcrConfiguration({
+export default function VisionModelConfiguration({
   visionModels,
   selectedVisionModel,
-  customOcrEnabled,
   onVisionModelChange,
-  onEnabledChange,
   onSave,
   isSaving,
-}: CustomOcrConfigurationProps) {
+}: VisionModelConfigurationProps) {
   return (
     <Card title="Vision Model (Document OCR)">
       <div className={styles.formGroup}>

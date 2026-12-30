@@ -33,7 +33,7 @@ export function createRagTool(config: RagToolConfig): DynamicStructuredTool {
     name: "search_knowledge_base",
     description:
       `Search the user's personal knowledge base including their synced files, uploaded documents, ` +
-      `books (Goodreads), Paperless documents, and Google Calendar events. ` +
+      `books (Goodreads), their document library (bills, tax forms, scans, letters), and Google Calendar events. ` +
       `Use this tool when the user asks about their personal data, documents, books they've read, ` +
       `calendar events, notes, or any stored information. ` +
       `Do NOT use this for general knowledge questions you can answer directly (jokes, definitions, math, common facts). ` +
@@ -48,7 +48,7 @@ export function createRagTool(config: RagToolConfig): DynamicStructuredTool {
         .enum([
           "all",
           "goodreads",
-          "paperless",
+          "document",
           "uploaded",
           "synced",
           "google-calendar",
@@ -56,7 +56,7 @@ export function createRagTool(config: RagToolConfig): DynamicStructuredTool {
         .optional()
         .describe(
           "Optional: filter to search only a specific data source. Use 'goodreads' for books, " +
-            "'paperless' for Paperless documents, 'google-calendar' for calendar events, etc. " +
+            "'document' for the document library, 'google-calendar' for calendar events, etc. " +
             "Default is to search all sources.",
         ),
     }),
@@ -191,7 +191,9 @@ function resolveSourceFilter(
   if (uiFilter && uiFilter !== "all" && uiFilter !== "none") {
     return uiFilter;
   }
-  // Otherwise use LLM's suggestion
+  // Otherwise use LLM's suggestion. Paperless documents not yet imported
+  // into the library still count as library documents.
+  if (llmFilter === "document") return ["document", "paperless"];
   return llmFilter || "all";
 }
 

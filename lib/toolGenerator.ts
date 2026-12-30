@@ -128,17 +128,6 @@ function generateToolsForPlugin(
                   const date = new Date(metadata.dateRead);
                   entry += ` (read ${date.toLocaleDateString()})`;
                 }
-              } else if (plugin.name === "paperless") {
-                if (metadata.correspondent) {
-                  entry += ` - From: ${metadata.correspondent}`;
-                }
-                if (metadata.tags) {
-                  entry += ` - Tags: ${metadata.tags}`;
-                }
-                if (metadata.documentDate) {
-                  const date = new Date(metadata.documentDate);
-                  entry += ` (${date.toLocaleDateString()})`;
-                }
               } else if (plugin.name === "files") {
                 if (metadata.fileType) {
                   entry += ` (${metadata.fileType})`;
