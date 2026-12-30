@@ -1,6 +1,6 @@
 import { generateEmbedding } from "./ai";
 import type { LLMCallMetrics } from "./llmTracking";
-import { listSources, searchWithPgVector } from "./pgvector";
+import { listSources, searchKeyword, searchWithPgVector } from "./pgvector";
 
 export interface SearchResult {
   content: string;
@@ -39,6 +39,33 @@ function dedupeKey(r: SearchResult): string {
   return idx !== undefined && idx !== null
     ? `${fp}#${idx}`
     : `${fp}#${(r.content || "").slice(0, 60)}`;
+}
+
+/** Keyword hits for the query; never fails the search. */
+async function keywordHits(
+  query: string,
+  queryEmbedding: number[],
+  limit: number,
+  sourceFilter?: Parameters<typeof searchWithPgVector>[2],
+  documentPath?: string,
+): Promise<SearchResult[]> {
+  try {
+    return await searchKeyword(
+      query,
+      queryEmbedding,
+      limit,
+      sourceFilter,
+      documentPath,
+    );
+  } catch (err) {
+    console.error("[Retrieval] keyword search failed:", err);
+    return [];
+  }
+}
+
+/** Merge, keeping the higher-scored copy of a chunk found by both searches. */
+function mergeResults(...lists: SearchResult[][]): SearchResult[] {
+  return dedupe(lists.flat().sort((a, b) => b.score - a.score));
 }
 
 function dedupe(results: SearchResult[]): SearchResult[] {
@@ -129,12 +156,13 @@ export async function balancedSearch(
     focus = focusResults.filter((r) => r.score >= minScore);
   }
 
-  const merged = dedupe([...probeKept, ...focus]);
+  const keyword = await keywordHits(query, queryEmbedding, 8, "all");
+  const merged = mergeResults(keyword, probeKept, focus);
   const boosted = await boostScoresByTags(merged, query);
   const capped = boosted.slice(0, MAX_TOTAL_CHUNKS);
 
   console.log(
-    `[Retrieval] balancedSearch: ${sources.length} sources probed, winners=[${winners.join(", ")}], ${capped.length} chunks`,
+    `[Retrieval] balancedSearch: ${sources.length} sources probed, winners=[${winners.join(", ")}], ${keyword.length} keyword hits, ${capped.length} chunks`,
   );
   return capped;
 }
@@ -160,12 +188,17 @@ export async function search(
   try {
     const queryEmbedding = await generateEmbedding(query, onEmbeddingMetrics);
     // Using PostgreSQL pgvector for search
-    const results = await searchWithPgVector(
-      queryEmbedding,
-      limit,
-      sourceFilter,
-      documentPath,
-    );
+    const [vector, keyword] = await Promise.all([
+      searchWithPgVector(queryEmbedding, limit, sourceFilter, documentPath),
+      keywordHits(
+        query,
+        queryEmbedding,
+        Math.min(limit, 8),
+        sourceFilter,
+        documentPath,
+      ),
+    ]);
+    const results = mergeResults(keyword, vector).slice(0, limit);
 
     // Apply tag-based score boosting
     return await boostScoresByTags(results, query);
