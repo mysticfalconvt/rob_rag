@@ -7,6 +7,7 @@ import {
   putObject,
   storageKeys,
 } from "../storage";
+import { checkForDuplicate } from "./duplicates";
 import { extractDocument, makeThumbnail } from "./extract";
 import { detectFileType } from "./fileTypes";
 import { indexDocument } from "./indexing";
@@ -169,6 +170,12 @@ export async function processDocument(
       console.error(`[Documents] ${doc.id}: ${statusMessage}`);
     }
     await ctx.setProgress(92);
+
+    try {
+      await checkForDuplicate(doc.id);
+    } catch (error) {
+      console.warn(`[Documents] ${doc.id}: duplicate check failed:`, error);
+    }
 
     const chunks = await indexDocument(doc.id);
 

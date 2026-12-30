@@ -219,6 +219,19 @@ export default function DocumentDetailPage() {
     }
   };
 
+  const notDuplicate = async () => {
+    try {
+      await fetchJson(`/api/library/documents/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ notDuplicate: true }),
+      });
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not update");
+    }
+  };
+
   if (!doc || !form) {
     return (
       <div className={styles.page}>
@@ -353,6 +366,46 @@ export default function DocumentDetailPage() {
       {doc.status === "ready" && doc.statusMessage && (
         <div className={`${styles.banner} ${styles.bannerWarn}`}>
           <i className="fas fa-info-circle" /> {doc.statusMessage}
+        </div>
+      )}
+      {doc.duplicateOf && (
+        <div className={`${styles.banner} ${styles.bannerWarn}`}>
+          <i className="fas fa-clone" />
+          <span>
+            This looks like another copy of{" "}
+            <Link href={`/documents/${doc.duplicateOf.id}`}>
+              {doc.duplicateOf.title}
+            </Link>
+            .
+          </span>
+          <button
+            type="button"
+            className={`${styles.button} ${styles.small}`}
+            onClick={notDuplicate}
+          >
+            Not a duplicate
+          </button>
+          <button
+            type="button"
+            className={`${styles.buttonDanger} ${styles.small}`}
+            onClick={remove}
+          >
+            Delete this copy
+          </button>
+        </div>
+      )}
+      {doc.duplicates?.length > 0 && (
+        <div className={styles.banner}>
+          <i className="fas fa-clone" />
+          <span>
+            Possible {doc.duplicates.length === 1 ? "copy" : "copies"}:{" "}
+            {doc.duplicates.map((d, i) => (
+              <span key={d.id}>
+                {i > 0 && ", "}
+                <Link href={`/documents/${d.id}`}>{d.title}</Link>
+              </span>
+            ))}
+          </span>
         </div>
       )}
       {doc.status === "ready" && doc.needsReview && (
