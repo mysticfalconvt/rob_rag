@@ -124,7 +124,8 @@ export async function parseGoodreadsRSS(
       dateRead,
       dateAdded,
       reviewText: stripHtml(item.description?.[0]) || undefined,
-      pages: parseInt(item.book_published?.[0]) || undefined,
+      // book_published is the publication year, not the page count
+      yearPublished: parseInt(item.book_published?.[0]) || undefined,
       shelves: shelvesJson,
       spoiler: false,
       readCount: 1,
