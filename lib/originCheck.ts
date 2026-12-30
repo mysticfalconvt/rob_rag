@@ -40,8 +40,10 @@ export function allowedOrigins(input: {
   if (host) {
     const proto =
       input.forwardedProto?.split(",")[0].trim() ||
-      (input.requestOrigin ? new URL(input.requestOrigin).protocol : "https:")
-        .replace(":", "");
+      (input.requestOrigin
+        ? new URL(input.requestOrigin).protocol
+        : "https:"
+      ).replace(":", "");
     const derived = originOf(`${proto}://${host}`);
     if (derived) origins.add(derived);
   }

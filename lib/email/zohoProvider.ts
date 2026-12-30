@@ -7,6 +7,7 @@
 import { ImapFlow } from "imapflow";
 import { EmailAccountData, EmailMessage, EmailProvider, EmailSearchParams } from "./types";
 import { simpleParser } from "mailparser";
+import { resolvePublicHost } from "../netSafety";
 
 export function createZohoProvider(account: EmailAccountData): EmailProvider {
   if (!account.imapPassword) {
@@ -19,10 +20,19 @@ export function createZohoProvider(account: EmailAccountData): EmailProvider {
   const OPERATION_TIMEOUT_MS = 20_000; // 20 seconds for the entire operation
 
   async function withConnection<T>(fn: (client: ImapFlow) => Promise<T>): Promise<T> {
+    // The host is user-supplied: refuse private/loopback/link-local targets
+    // (set EMAIL_ALLOW_PRIVATE_HOSTS=true for a mail server on your LAN).
+    // Connect to the checked IP; TLS still verifies the certificate for `host`.
+    const address =
+      process.env.EMAIL_ALLOW_PRIVATE_HOSTS === "true"
+        ? host
+        : await resolvePublicHost(host);
     const client = new ImapFlow({
-      host,
+      host: address,
+      servername: host,
       port,
       secure: true,
+      tls: { servername: host },
       auth: {
         user: account.email,
         pass: account.imapPassword!,

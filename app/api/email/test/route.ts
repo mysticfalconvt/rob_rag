@@ -3,6 +3,7 @@ import { requireAuth } from "@/lib/session";
 import prisma from "@/lib/prisma";
 import { createEmailProvider } from "@/lib/email";
 import { EmailAccountData } from "@/lib/email/types";
+import { BlockedHostError } from "@/lib/netSafety";
 
 /**
  * POST /api/email/test — Test connection for an email account
@@ -44,7 +45,15 @@ export async function POST(req: NextRequest) {
         message: `Connection successful. Found ${messages.length} unread email(s).`,
       });
     } catch (testError) {
-      const errorMsg = testError instanceof Error ? testError.message : "Unknown error";
+      // Log the detail, but don't echo raw socket errors back to the browser:
+      // they would reveal what is listening on hosts the server can reach.
+      console.error(`[EmailTest] Connection test failed for ${accountId}:`, testError);
+      const errorMsg =
+        testError instanceof BlockedHostError
+          ? "That mail server address is not allowed (private or local network)."
+          : account.provider === "gmail"
+            ? "Could not connect to Gmail. Try reconnecting the account."
+            : "Could not connect to the mail server. Check the host, port and password.";
 
       // Update connection error
       await prisma.emailAccount.update({
