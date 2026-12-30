@@ -12,7 +12,7 @@ Next.js 16 RAG application with multi-source document indexing, intelligent retr
 - **Embeddings**: Configurable via LM Studio API (default: nomic-embed-text, 1024 dims)
 - **Chat Orchestration**: LangChain (`@langchain/core`, `@langchain/openai`, `@langchain/textsplitters`)
 - **Document Processing**: pdf-parse, mammoth, pdf2pic with GraphicsMagick/Ghostscript for OCR
-- **Auth**: iron-session with bcrypt
+- **Auth**: Authentik OIDC (authorization code + PKCE, `lib/oidc.ts`) with iron-session cookies
 - **Matrix**: matrix-js-sdk for chat bot integration
 - **Email**: imapflow + mailparser (Zoho IMAP), googleapis (Gmail OAuth)
 - **Web Search**: SearXNG and Perplexica integrations
@@ -75,7 +75,8 @@ See `.env.example` for all options. Key variables:
 - `FAST_CHAT_MODEL_NAME`: Optional separate model for auxiliary tasks (query routing, summarization)
 - `DOCUMENTS_FOLDER_PATH`: Document storage path
 - `SESSION_SECRET`: Generate with `openssl rand -base64 32`
-- `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME`: Initial admin user (auto-created)
+- `APP_URL`, `AUTHENTIK_ISSUER`, `AUTHENTIK_CLIENT_ID`, `AUTHENTIK_CLIENT_SECRET`: Authentik OIDC login (redirect URI `${APP_URL}/api/auth/callback`)
+- `AUTHENTIK_ADMIN_GROUP` (optional): Authentik group mapped to the admin role; `ADMIN_EMAIL` (optional): made admin on first sign-in
 - `WEBHOOK_SECRET`, `INTERNAL_SERVICE_KEY`: Auth for webhooks and internal services (Matrix, scheduler)
 - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`: Google OAuth for Calendar and Gmail
 - `SEARXNG_URL`, `PERPLEXICA_URL`: Web search backends
@@ -146,7 +147,8 @@ Key retrieval files:
 ## Key Features
 
 ### Authentication
-- Session-based auth with iron-session
+- Authentik is the only login method: `/api/auth/login` → Authentik → `/api/auth/callback` creates the iron-session
+- No local passwords; users are matched by Authentik subject (`AuthUser.authSubject`), then by email on first sign-in, and auto-provisioned otherwise
 - Role-based access (admin/user)
 - CSRF protection
 - Admin can manage users via `/api/auth/users`

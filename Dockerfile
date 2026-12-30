@@ -4,7 +4,7 @@ FROM node:22-alpine AS builder
 WORKDIR /app
 
 # Copy package files. pnpm-workspace.yaml carries pnpm settings, including
-# which packages may run install scripts (bcrypt, Prisma engines).
+# which packages may run install scripts (Prisma engines, esbuild).
 COPY package*.json pnpm-lock.yaml pnpm-workspace.yaml ./
 
 # pnpm comes from corepack at the version pinned in package.json

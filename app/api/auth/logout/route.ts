@@ -1,17 +1,20 @@
-import { NextRequest, NextResponse } from "next/server";
-import { destroySession, requireAuth } from "@/lib/session";
+import { type NextRequest, NextResponse } from "next/server";
+import { getLogoutUrl } from "@/lib/oidc";
+import { destroySession } from "@/lib/session";
 
+/**
+ * POST /api/auth/logout
+ * Clears the local session and returns the Authentik end-session URL
+ * for the client to navigate to.
+ */
 export async function POST(req: NextRequest) {
   try {
-    // Check if user is logged in
-    await requireAuth(req);
-
-    // Destroy session
     await destroySession();
-
-    return NextResponse.json({ success: true });
   } catch (error) {
-    // Even if not authenticated, return success (idempotent operation)
-    return NextResponse.json({ success: true });
+    console.error("[Auth] Failed to destroy session:", error);
   }
+  return NextResponse.json({
+    success: true,
+    redirectUrl: await getLogoutUrl(req),
+  });
 }

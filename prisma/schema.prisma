@@ -13,7 +13,8 @@ model AuthUser {
   id              String         @id @default(uuid())
   email           String         @unique
   name            String
-  passwordHash    String
+  passwordHash    String?
+  authSubject     String?        @unique
   role            String         @default("user")
   isActive        Boolean        @default(true)
   userName        String?

@@ -22,7 +22,10 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
       !hasRedirected.current
     ) {
       hasRedirected.current = true;
-      router.push("/login");
+      const returnTo = `${window.location.pathname}${window.location.search}`;
+      router.replace(
+        returnTo === "/" ? "/login" : `/login?returnTo=${encodeURIComponent(returnTo)}`,
+      );
     }
 
     // Reset redirect flag when becoming authenticated or when on login page

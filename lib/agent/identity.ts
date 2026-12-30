@@ -77,7 +77,6 @@ export async function resolveMatrixIdentity(
       data: {
         email: `matrix:${sender}`,
         name: displayName || sender,
-        passwordHash: "!matrix-no-login",
         role: "matrix",
         isActive: false,
         userName: displayName || sender,
