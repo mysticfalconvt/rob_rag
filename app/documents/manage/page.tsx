@@ -65,6 +65,8 @@ interface LegacyPlan {
     diskPath: string | null;
     kind: string;
   }[];
+  /** Old files already queued in the pipeline, waiting to be processed. */
+  processing: number;
   lastRun: LastRun | null;
 }
 
@@ -93,7 +95,9 @@ function RunStatus({ run }: { run: LastRun | null }) {
         <i className={`fas fa-exclamation-triangle ${styles.error}`} />
       )}
       <span>
-        Last run {new Date(run.createdAt).toLocaleString()}: {run.status}
+        Last run
+        {run.createdAt ? ` ${new Date(run.createdAt).toLocaleString()}` : ""}:{" "}
+        {run.status}
         {run.lastError ? ` — ${run.lastError}` : ""}
       </span>
       {(run.status === "running" || run.status === "queued") &&
@@ -576,11 +580,12 @@ function LegacySection() {
 
   const running =
     plan?.lastRun?.status === "running" || plan?.lastRun?.status === "queued";
+  const busy = running || (plan?.processing ?? 0) > 0;
   useEffect(() => {
-    if (!running) return;
+    if (!busy) return;
     const t = setInterval(load, 5000);
     return () => clearInterval(t);
-  }, [running, load]);
+  }, [busy, load]);
 
   const start = async () => {
     if (
@@ -608,19 +613,33 @@ function LegacySection() {
         <>
           <p className={styles.muted}>
             Files from the old "File Uploads" folder and the old Paperless OCR
-            feature. {plan.items.length} found
-            {missing ? `, ${missing} missing on disk` : ""}.
+            feature.{" "}
+            {plan.items.length > 0
+              ? `${plan.items.length} still to migrate${missing ? ` (${missing} missing on disk)` : ""}.`
+              : plan.processing > 0
+                ? "All handed to the library."
+                : "Nothing left to migrate."}
           </p>
+          {plan.processing > 0 && (
+            <div className={styles.banner}>
+              <i className="fas fa-spinner fa-spin" />
+              {plan.processing} migrated file
+              {plan.processing === 1 ? " is" : "s are"} waiting to be OCR'd and
+              tagged. Their old index entries are removed as each one finishes.
+            </div>
+          )}
           <RunStatus run={plan.lastRun} />
-          <button
-            type="button"
-            className={styles.button}
-            disabled={running || plan.items.length === 0}
-            onClick={start}
-          >
-            <i className="fas fa-truck-moving" /> Migrate {plan.items.length}{" "}
-            files
-          </button>
+          {plan.items.length > 0 && (
+            <button
+              type="button"
+              className={styles.button}
+              disabled={running}
+              onClick={start}
+            >
+              <i className="fas fa-truck-moving" /> Migrate {plan.items.length}{" "}
+              files
+            </button>
+          )}
         </>
       )}
     </div>

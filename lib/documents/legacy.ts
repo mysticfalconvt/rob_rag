@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { config } from "../config";
 import prisma from "../prisma";
+import { PROCESS_JOB } from "./constants";
 import { ingestDocument } from "./ingest";
 
 /**
@@ -55,7 +56,27 @@ async function resolveDiskPath(stored: string | null): Promise<string | null> {
   return null;
 }
 
+/**
+ * Old index paths already handed to the pipeline. Their old rows stay until
+ * the new document is processed, so they must not be listed (or re-queued)
+ * as still to migrate. Uploaded files have also been moved by then.
+ */
+export async function legacyPathsInProgress(): Promise<Set<string>> {
+  const jobs = await prisma.job.findMany({
+    where: { type: PROCESS_JOB, status: { in: ["queued", "running"] } },
+    select: { payload: true },
+  });
+  const paths = new Set<string>();
+  for (const j of jobs) {
+    const p = (j.payload as { legacyFilePath?: string | null } | null)
+      ?.legacyFilePath;
+    if (p) paths.add(p);
+  }
+  return paths;
+}
+
 export async function planLegacyMigration(): Promise<LegacyItem[]> {
+  const inProgress = await legacyPathsInProgress();
   const rows = await prisma.indexedFile.findMany({
     where: {
       OR: [
@@ -68,6 +89,7 @@ export async function planLegacyMigration(): Promise<LegacyItem[]> {
   });
   const items: LegacyItem[] = [];
   for (const row of rows) {
+    if (inProgress.has(row.filePath)) continue;
     const paperlessId =
       row.paperlessId ??
       (row.filePath.startsWith("paperless://")
