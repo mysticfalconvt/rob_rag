@@ -257,6 +257,41 @@ export class GoodreadsPlugin implements DataSourcePlugin {
         ],
       },
       {
+        name: "goodreads_reading_summary",
+        description:
+          "Complete reading summary for one reader over a period: books finished, pages, average rating and rating spread, most-read authors, books per month, 5-star books, longest/shortest, re-reads, and a one-line-per-book list (date, title, author, rating, pages). USE THIS for any question about what someone read in a year or month, reading stats or totals, a 'year in books' / 'wrapped' style recap, or favorite books of a period. One call returns everything; don't search month by month.",
+        parameters: [
+          {
+            name: "reader",
+            type: "string",
+            required: false,
+            description:
+              "First name of the reader (e.g. Kathy). Omit for the person asking.",
+          },
+          {
+            name: "year",
+            type: "number",
+            required: false,
+            description:
+              "Calendar year, e.g. 2026. Use this OR startDate/endDate. Defaults to the current year.",
+          },
+          {
+            name: "startDate",
+            type: "string",
+            required: false,
+            description:
+              "Start date (YYYY-MM-DD), for periods other than a whole year",
+          },
+          {
+            name: "endDate",
+            type: "string",
+            required: false,
+            description: "End date (YYYY-MM-DD), inclusive",
+          },
+        ],
+        hasCustomExecution: true,
+      },
+      {
         name: "suggest_books",
         description:
           "Suggest what a household member should read next, based on their Goodreads ratings, favorite authors and shelves (prefers the next book of series they rated highly). Uses only local data. Use when someone asks for book recommendations or what to read next.",
@@ -275,6 +310,9 @@ export class GoodreadsPlugin implements DataSourcePlugin {
   }
 
   async executeTool(toolName: string, params: QueryParams): Promise<string> {
+    if (toolName === "goodreads_reading_summary") {
+      return this.readingSummary(params);
+    }
     if (toolName !== "suggest_books") return `Unknown tool: ${toolName}`;
     try {
       const { getBookSuggestions } = await import("../bookSuggestions");
@@ -316,6 +354,43 @@ export class GoodreadsPlugin implements DataSourcePlugin {
       return parts.join("\n");
     } catch (error) {
       return `Couldn't make suggestions: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+
+  private async readingSummary(params: QueryParams): Promise<string> {
+    try {
+      const { findReader, getReadingSummary } = await import(
+        "../readingSummary"
+      );
+      const name = typeof params.reader === "string" ? params.reader : "";
+      const reader = await findReader(
+        name,
+        params.userId ? String(params.userId) : undefined,
+      );
+      if (!reader) {
+        const readers = await prisma.goodreadsUser.findMany({
+          select: { name: true },
+        });
+        return `${name ? `No Goodreads reader named ${name}.` : "I don't know whose shelves to use."} Readers: ${readers.map((r) => r.name).join(", ")}. Ask again with the reader's name.`;
+      }
+      const ymd = /^\d{4}-\d{2}-\d{2}$/;
+      const year =
+        Number.isInteger(Number(params.year)) && Number(params.year) > 1900
+          ? Number(params.year)
+          : new Date().getFullYear();
+      const from =
+        typeof params.startDate === "string" && ymd.test(params.startDate)
+          ? params.startDate
+          : `${year}-01-01`;
+      const to =
+        typeof params.endDate === "string" && ymd.test(params.endDate)
+          ? params.endDate
+          : typeof params.startDate === "string" && ymd.test(params.startDate)
+            ? new Date().toISOString().slice(0, 10)
+            : `${year}-12-31`;
+      return await getReadingSummary(reader.id, reader.name, from, to);
+    } catch (error) {
+      return `Couldn't build the reading summary: ${error instanceof Error ? error.message : String(error)}`;
     }
   }
 

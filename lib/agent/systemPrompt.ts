@@ -40,6 +40,12 @@ export function buildToolGuidance(toolNames: string[]): string {
     "numbers, names, or counts. If a tool didn't return something the user asked for, say so and offer to " +
     "fetch it with the right tool rather than guessing.";
 
+  if (has("goodreads_reading_summary")) {
+    guidance +=
+      " For what someone read in a year or month, reading stats, favorite books of a period, or a " +
+      "'year in books' / 'wrapped' recap, call goodreads_reading_summary ONCE (with the reader and year " +
+      "or dates): it returns complete counts and the full list. Don't use search_knowledge_base for that.";
+  }
   if (has("web_search")) {
     guidance +=
       " You have a web_search tool for looking up current events, news, weather, and real-time information. " +
