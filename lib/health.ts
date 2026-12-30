@@ -131,9 +131,25 @@ const checkGoodreads: Check = async () => {
 const checkCalendar: Check = async () => {
   const s = await prisma.settings.findUnique({
     where: { id: "singleton" },
-    select: { googleRefreshToken: true, googleLastSynced: true },
+    select: {
+      googleRefreshToken: true,
+      googleLastSynced: true,
+      googleCalendarIds: true,
+    },
   });
-  if (!s?.googleRefreshToken) return null;
+  if (!s?.googleRefreshToken) {
+    // When Google rejects the sign-in the tokens are cleared but the chosen
+    // calendars are kept (a manual disconnect clears those too)
+    return s?.googleCalendarIds
+      ? {
+          key: "calendar",
+          label: "Google Calendar",
+          status: "fail",
+          message:
+            "Disconnected: Google rejected the saved sign-in. Reconnect it on the Status page.",
+        }
+      : null;
+  }
   if (!s.googleLastSynced) {
     return {
       key: "calendar",
