@@ -181,6 +181,34 @@ export function normalizeName(name: string): string {
 }
 
 /** Find an existing correspondent matching a name (exact, alias, or containment). */
+/** Words that make "<known name> <word>" a different organization. */
+const DISTINCT_ENTITY_WORDS = new Set([
+  "school",
+  "schools",
+  "district",
+  "department",
+  "dept",
+  "elementary",
+  "junior",
+  "high",
+  "middle",
+  "college",
+  "university",
+  "hospital",
+  "clinic",
+  "police",
+  "fire",
+  "office",
+  "library",
+  "union",
+  "court",
+  "county",
+  "foundation",
+  "association",
+  "chamber",
+  "church",
+]);
+
 export function matchCorrespondent(
   name: string,
   correspondents: Vocabulary["correspondents"],
@@ -191,19 +219,18 @@ export function matchCorrespondent(
     const names = [c.name, ...c.aliases].map(normalizeName);
     if (names.includes(target)) return c;
   }
+  // "JPMorgan Chase Bank" -> known "Chase": the proposed name may contain a
+  // known one. Not the reverse ("Town of Derby" is not "Town of Derby School
+  // District"), and not when the extra words name a separate institution.
   if (target.length >= 4) {
     for (const c of correspondents) {
       const names = [c.name, ...c.aliases]
         .map(normalizeName)
         .filter((n) => n.length >= 4);
-      if (
-        names.some(
-          (n) =>
-            new RegExp(`\\b${escapeRegex(n)}\\b`).test(target) ||
-            new RegExp(`\\b${escapeRegex(target)}\\b`).test(n),
-        )
-      ) {
-        return c;
+      for (const n of names) {
+        if (!new RegExp(`\\b${escapeRegex(n)}\\b`).test(target)) continue;
+        const extra = target.replace(n, " ").split(" ").filter(Boolean);
+        if (!extra.some((w) => DISTINCT_ENTITY_WORDS.has(w))) return c;
       }
     }
   }

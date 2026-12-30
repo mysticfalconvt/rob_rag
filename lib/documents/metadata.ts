@@ -142,7 +142,7 @@ FIELDS
 - dateConfidence: high = explicit full date on the document; medium = inferred (e.g. statement period end, month and year only -> use the 1st); low = guess.
 - correspondent: the organization or person the document is FROM (sender, issuer, store, provider). Reuse a name from KNOWN CORRESPONDENTS when it is the same entity (e.g. "JPMorgan Chase Bank, N.A." -> "Chase"). Otherwise give the short common name ("Green Mountain Power", not "Green Mountain Power Corporation"). null if unknown.
 - people: who the document is FOR or ABOUT, chosen only from HOUSEHOLD PEOPLE (match names and aliases on the document; mail to the household address with no name -> []). Never invent people.
-- tags: 0-${MAX_TAGS} topics from AVAILABLE TAGS, only when clearly relevant. Do not use tags to repeat the type, sender, person or year.
+- tags: 0-${MAX_TAGS} topics from AVAILABLE TAGS, only when clearly relevant. At most one tag per topic: skip near-synonyms (not both "report card" and "progress report"). Do not use tags to repeat the type, sender, person or year.
 - newTag / newTagDescription: only if an important cross-cutting topic is missing from AVAILABLE TAGS (lowercase, 1-3 words, e.g. "home renovation"). Otherwise null. Rarely needed.
 - summary: 1-3 sentences: what it is, key facts (amounts, dates, account or policy type), and any action needed.
 - language: ISO code, e.g. "en".
