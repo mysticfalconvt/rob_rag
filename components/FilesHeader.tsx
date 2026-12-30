@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import styles from "./FilesHeader.module.css";
 
 interface FilesHeaderProps {
@@ -17,7 +18,7 @@ export default function FilesHeader({
 }: FilesHeaderProps) {
   return (
     <div className={styles.header}>
-      <h1>Indexed Files</h1>
+      <h1>Notes &amp; Indexed Files</h1>
       <div className={styles.headerActions}>
         <div className={styles.searchContainer}>
           <i className="fas fa-search"></i>
@@ -38,17 +39,14 @@ export default function FilesHeader({
             </button>
           )}
         </div>
-        <label className={styles.uploadButton}>
-          <input
-            type="file"
-            accept=".pdf,.jpg,.jpeg,.png,.gif,.bmp,.md,.txt"
-            onChange={onUpload}
-            disabled={isScanning}
-            style={{ display: "none" }}
-          />
-          <i className="fas fa-upload"></i>
-          Upload File
-        </label>
+        <Link
+          href="/documents"
+          className={styles.uploadButton}
+          title="Documents (PDFs, scans, photos) now live in the Documents library"
+        >
+          <i className="fas fa-file-invoice"></i>
+          Add documents
+        </Link>
       </div>
     </div>
   );

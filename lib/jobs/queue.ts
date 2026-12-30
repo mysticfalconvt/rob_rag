@@ -202,9 +202,34 @@ export function startJobWorker(
     }
   };
 
-  for (let i = 0; i < Math.max(1, concurrency); i++) {
-    lane(i).catch((e) => console.error("[Jobs] Worker lane crashed:", e));
-  }
+  // The app runs as a single instance, so any job still marked running at
+  // startup was interrupted by a restart or deploy: put it back in the queue
+  // right away instead of waiting for the stale-lock timeout.
+  const requeue =
+    process.env.JOB_WORKER_REQUEUE_ON_START === "false"
+      ? Promise.resolve()
+      : prisma.job
+          .updateMany({
+            where: { status: "running" },
+            data: {
+              status: "queued",
+              lockedAt: null,
+              lockedBy: null,
+              attempts: { decrement: 1 },
+              runAfter: new Date(),
+            },
+          })
+          .then(({ count }) => {
+            if (count)
+              console.log(`[Jobs] Requeued ${count} interrupted job(s)`);
+          })
+          .catch((e) => console.error("[Jobs] Requeue failed:", e));
+
+  requeue.then(() => {
+    for (let i = 0; i < Math.max(1, concurrency); i++) {
+      lane(i).catch((e) => console.error("[Jobs] Worker lane crashed:", e));
+    }
+  });
   g.__robragJobWorker = {
     stop: () => {
       stopped = true;

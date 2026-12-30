@@ -58,14 +58,16 @@ export default function FileFilterBar({
       <div className={styles.filterSection}>
         <span className={styles.filterLabel}>Show:</span>
         <div className={styles.filterToggles}>
-          <button
-            className={`${styles.filterToggle} ${showUploaded ? styles.active : ""} ${uploadedCount === 0 ? styles.empty : ""}`}
-            onClick={onToggleUploaded}
-          >
-            <i className="fas fa-upload"></i>
-            Uploaded
-            <span className={styles.count}>({uploadedCount})</span>
-          </button>
+          {uploadedCount > 0 && (
+            <button
+              className={`${styles.filterToggle} ${showUploaded ? styles.active : ""} ${uploadedCount === 0 ? styles.empty : ""}`}
+              onClick={onToggleUploaded}
+            >
+              <i className="fas fa-upload"></i>
+              Uploaded
+              <span className={styles.count}>({uploadedCount})</span>
+            </button>
+          )}
           <button
             className={`${styles.filterToggle} ${showSynced ? styles.active : ""} ${syncedCount === 0 ? styles.empty : ""}`}
             onClick={onToggleSynced}
@@ -74,38 +76,46 @@ export default function FileFilterBar({
             Synced
             <span className={styles.count}>({syncedCount})</span>
           </button>
-          <button
-            className={`${styles.filterToggle} ${showPaperless ? styles.active : ""} ${paperlessCount === 0 ? styles.empty : ""}`}
-            onClick={onTogglePaperless}
-          >
-            <i className="fas fa-file-archive"></i>
-            Paperless
-            <span className={styles.count}>({paperlessCount})</span>
-          </button>
-          <button
-            className={`${styles.filterToggle} ${showGoodreads ? styles.active : ""} ${goodreadsCount === 0 ? styles.empty : ""}`}
-            onClick={onToggleGoodreads}
-          >
-            <i className="fas fa-book"></i>
-            Goodreads
-            <span className={styles.count}>({goodreadsCount})</span>
-          </button>
-          <button
-            className={`${styles.filterToggle} ${showCustomOcr ? styles.active : ""} ${customOcrCount === 0 ? styles.empty : ""}`}
-            onClick={onToggleCustomOcr}
-          >
-            <i className="fas fa-eye"></i>
-            Custom OCR
-            <span className={styles.count}>({customOcrCount})</span>
-          </button>
-          <button
-            className={`${styles.filterToggle} ${showCalendar ? styles.active : ""} ${calendarCount === 0 ? styles.empty : ""}`}
-            onClick={onToggleCalendar}
-          >
-            <i className="fas fa-calendar"></i>
-            Calendar
-            <span className={styles.count}>({calendarCount})</span>
-          </button>
+          {paperlessCount > 0 && (
+            <button
+              className={`${styles.filterToggle} ${showPaperless ? styles.active : ""} ${paperlessCount === 0 ? styles.empty : ""}`}
+              onClick={onTogglePaperless}
+            >
+              <i className="fas fa-file-archive"></i>
+              Paperless
+              <span className={styles.count}>({paperlessCount})</span>
+            </button>
+          )}
+          {goodreadsCount > 0 && (
+            <button
+              className={`${styles.filterToggle} ${showGoodreads ? styles.active : ""} ${goodreadsCount === 0 ? styles.empty : ""}`}
+              onClick={onToggleGoodreads}
+            >
+              <i className="fas fa-book"></i>
+              Goodreads
+              <span className={styles.count}>({goodreadsCount})</span>
+            </button>
+          )}
+          {customOcrCount > 0 && (
+            <button
+              className={`${styles.filterToggle} ${showCustomOcr ? styles.active : ""} ${customOcrCount === 0 ? styles.empty : ""}`}
+              onClick={onToggleCustomOcr}
+            >
+              <i className="fas fa-eye"></i>
+              Custom OCR
+              <span className={styles.count}>({customOcrCount})</span>
+            </button>
+          )}
+          {calendarCount > 0 && (
+            <button
+              className={`${styles.filterToggle} ${showCalendar ? styles.active : ""} ${calendarCount === 0 ? styles.empty : ""}`}
+              onClick={onToggleCalendar}
+            >
+              <i className="fas fa-calendar"></i>
+              Calendar
+              <span className={styles.count}>({calendarCount})</span>
+            </button>
+          )}
           <button
             className={`${styles.filterToggle} ${showNotes ? styles.active : ""} ${notesCount === 0 ? styles.empty : ""}`}
             onClick={onToggleNotes}
