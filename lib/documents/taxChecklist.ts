@@ -5,8 +5,10 @@ import { defaultTaxYear } from "./collections";
 import { VISIBILITY_HOUSEHOLD } from "./visibility";
 
 /**
- * Tax-season checklist: which tax forms arrived for a tax year, and which
- * ones we had last year but not (yet) this year.
+ * Tax-season checklist: which tax forms arrived for a tax year, which ones
+ * we had in one of the previous years but not (yet) this year, and gaps in
+ * those earlier years (a form that came before and after a year but not in
+ * it, i.e. probably missed that year).
  *
  * Forms are keyed by (form kind, sender, people). The kind comes from the
  * title, document type or the start of the text (`detectFormKind`). The tax
@@ -136,12 +138,33 @@ export interface ChecklistItem {
   documents: ChecklistDoc[];
 }
 
+/** How many earlier tax years each checklist compares against */
+export const TAX_LOOKBACK_YEARS = 3;
+
+export interface MissingItem extends ChecklistItem {
+  /** Most recent earlier year it came in (documents are from that year) */
+  lastSeenYear: number;
+  /** Earlier years it came in, newest first */
+  seenYears: number[];
+}
+
+export interface GapItem extends ChecklistItem {
+  /** The earlier year it seems to be missing from */
+  year: number;
+  /** Years (within the comparison window) it did come in, newest first */
+  seenYears: number[];
+}
+
 export interface TaxChecklist {
   year: number;
+  /** Earlier years compared against, newest first */
+  comparedYears: number[];
   received: ChecklistItem[];
-  /** Had it last year, nothing matching this year (yet) */
-  missing: ChecklistItem[];
-  /** Received this year, not last year */
+  /** Came in one of the earlier years, nothing matching this year (yet) */
+  missing: MissingItem[];
+  /** Came in before and after an earlier year, but not in it */
+  gaps: GapItem[];
+  /** Received this year, not in any earlier year compared */
   newThisYear: string[];
 }
 
@@ -208,34 +231,94 @@ function matches(prev: ChecklistItem, cur: ChecklistItem): boolean {
   return senderOk && peopleOk;
 }
 
+/** One recurring form across years (e.g. "W-2 · Stardog · Rob") */
+interface Series {
+  byYear: Map<number, ChecklistItem>;
+}
+
 export function computeTaxChecklist(
   rows: TaxDocRow[],
   year: number,
+  lookback: number = TAX_LOOKBACK_YEARS,
 ): TaxChecklist {
-  const received = groupForms(rows, year);
-  const previous = groupForms(rows, year - 1);
-  const missing = previous.filter(
-    (p) => !received.some((c) => c.key === p.key || matches(p, c)),
+  const comparedYears = Array.from(
+    { length: lookback },
+    (_, i) => year - 1 - i,
   );
-  const newThisYear = received
-    .filter((c) => !previous.some((p) => p.key === c.key || matches(p, c)))
-    .map((c) => c.key);
-  return { year, received, missing, newThisYear };
+  const received = groupForms(rows, year);
+
+  // Link each year's forms to the same form in other years, newest first
+  const series: Series[] = [];
+  for (const y of [year, ...comparedYears]) {
+    const items = y === year ? received : groupForms(rows, y);
+    for (const item of items) {
+      const found = series.find(
+        (s) =>
+          !s.byYear.has(y) &&
+          [...s.byYear.values()].some(
+            (o) => o.key === item.key || matches(item, o),
+          ),
+      );
+      if (found) found.byYear.set(y, item);
+      else series.push({ byYear: new Map([[y, item]]) });
+    }
+  }
+
+  const yearsOf = (s: Series) => [...s.byYear.keys()].sort((a, b) => b - a);
+  const missing: MissingItem[] = [];
+  const gaps: GapItem[] = [];
+  const newThisYear: string[] = [];
+  for (const s of series) {
+    const seen = yearsOf(s);
+    const earlier = seen.filter((y) => y !== year);
+    if (!s.byYear.has(year)) {
+      const last = earlier[0];
+      missing.push({
+        ...(s.byYear.get(last) as ChecklistItem),
+        lastSeenYear: last,
+        seenYears: earlier,
+      });
+    } else if (earlier.length === 0) {
+      newThisYear.push((s.byYear.get(year) as ChecklistItem).key);
+    }
+    // A gap: came before and after an earlier year, not in it
+    for (const y of comparedYears) {
+      if (s.byYear.has(y)) continue;
+      const after = seen.find((x) => x > y);
+      const before = seen.some((x) => x < y);
+      if (after !== undefined && before) {
+        gaps.push({
+          ...(s.byYear.get(after) as ChecklistItem),
+          year: y,
+          seenYears: seen,
+        });
+      }
+    }
+  }
+  const byKind = (a: ChecklistItem, b: ChecklistItem) =>
+    a.kind.localeCompare(b.kind) ||
+    (a.correspondentName ?? "").localeCompare(b.correspondentName ?? "");
+  missing.sort((a, b) => b.lastSeenYear - a.lastSeenYear || byKind(a, b));
+  gaps.sort((a, b) => b.year - a.year || byKind(a, b));
+  return { year, comparedYears, received, missing, gaps, newThisYear };
 }
 
 // ---------------------------------------------------------------------------
 // Database access
 
 /**
- * Candidate documents for tax years Y-1 and Y: dated Jan 1 of Y-1 through
- * Apr 30 of Y+1, or undated with either year in the title.
+ * Candidate documents for tax year Y and the `lookback` years before it:
+ * dated Jan 1 of the first year through Apr 30 of Y+1, or undated with one
+ * of those years in the title.
  */
 export async function loadTaxRows(
   year: number,
   viewerId?: string | null,
+  lookback: number = TAX_LOOKBACK_YEARS,
 ): Promise<TaxDocRow[]> {
   const viewer = viewerId === undefined ? currentViewerId() : viewerId;
-  const from = `${year - 1}-01-01`;
+  const from = `${year - lookback}-01-01`;
+  const titleYears = `(${Array.from({ length: lookback + 1 }, (_, i) => year - i).join("|")})`;
   const to = `${year + 1}-04-30`;
   const rows = await prisma.$queryRaw<
     Array<{
@@ -264,7 +347,7 @@ export async function loadTaxRows(
       AND (
         (d."documentDate" >= ${from}::date AND d."documentDate" <= ${to}::date)
         OR (d."documentDate" IS NULL
-            AND (d.title LIKE ${`%${year}%`} OR d.title LIKE ${`%${year - 1}%`}))
+            AND d.title ~ ${titleYears})
       )
   `);
   return rows.map((r) => ({
@@ -305,13 +388,21 @@ export function formatTaxChecklist(c: TaxChecklist): string {
         )
       : ["- none yet"]),
     "",
-    `MISSING — had it for ${c.year - 1}, nothing matching for ${c.year} yet (${c.missing.length}):`,
+    `MISSING — came in ${c.comparedYears.at(-1)}–${c.comparedYears[0]}, nothing matching for ${c.year} yet (${c.missing.length}):`,
     ...(c.missing.length
       ? c.missing.map(
           (i) =>
-            `- ${describeItem(i)} (last year: ${i.documents[0].title} [/documents/${i.documents[0].id}])`,
+            `- ${describeItem(i)} (last seen ${i.lastSeenYear}: ${i.documents[0].title} [/documents/${i.documents[0].id}])`,
         )
       : ["- nothing missing"]),
+    "",
+    `POSSIBLY MISSED IN EARLIER YEARS — came before and after, not that year (${c.gaps.length}):`,
+    ...(c.gaps.length
+      ? c.gaps.map(
+          (g) =>
+            `- ${g.year}: ${describeItem(g)} (came in ${g.seenYears.join(", ")})`,
+        )
+      : ["- no gaps"]),
   ];
   return lines.join("\n");
 }

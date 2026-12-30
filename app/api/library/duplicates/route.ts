@@ -9,20 +9,27 @@ import { visibleDocumentWhere } from "@/lib/documents/visibility";
 import { enqueueJob } from "@/lib/jobs/queue";
 import prisma from "@/lib/prisma";
 
-/** GET /api/library/duplicates — suspected near-duplicate pairs. */
+/**
+ * GET /api/library/duplicates — suspected near-duplicate pairs.
+ * `?count=1` returns only `{ count }` (for the Documents tab badge).
+ */
 export async function GET(req: NextRequest) {
   const auth = await authOrResponse(req);
   if (auth instanceof NextResponse) return auth;
+  const where = {
+    duplicateStatus: "suspected",
+    duplicateOfId: { not: null },
+    // Both sides must be visible to the viewer
+    AND: [
+      visibleDocumentWhere(auth.user.id),
+      { duplicateOf: visibleDocumentWhere(auth.user.id) },
+    ],
+  };
+  if (req.nextUrl.searchParams.get("count") === "1") {
+    return NextResponse.json({ count: await prisma.document.count({ where }) });
+  }
   const docs = await prisma.document.findMany({
-    where: {
-      duplicateStatus: "suspected",
-      duplicateOfId: { not: null },
-      // Both sides must be visible to the viewer
-      AND: [
-        visibleDocumentWhere(auth.user.id),
-        { duplicateOf: visibleDocumentWhere(auth.user.id) },
-      ],
-    },
+    where,
     orderBy: { duplicateScore: "desc" },
     include: {
       ...documentListInclude,

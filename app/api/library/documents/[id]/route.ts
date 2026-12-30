@@ -403,6 +403,12 @@ export async function DELETE(req: NextRequest, { params }: Params) {
   });
   if (!doc) return jsonError("Document not found", 404);
 
+  // Copies flagged against this document are no longer in question once it
+  // is gone (the link itself is cleared by onDelete: SetNull)
+  await prisma.document.updateMany({
+    where: { duplicateOfId: id, duplicateStatus: "suspected" },
+    data: { duplicateStatus: null, duplicateScore: null },
+  });
   await prisma.document.delete({ where: { id } }); // cascades pages, chunks, links
   await logActivity({
     userId: auth.user.id,

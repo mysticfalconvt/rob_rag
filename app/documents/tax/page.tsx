@@ -9,7 +9,23 @@ import styles from "../documents.module.css";
 
 const lastYear = () => new Date().getFullYear() - 1;
 
-function ItemLine({ item, badge }: { item: ChecklistItem; badge?: string }) {
+/** "2022–2024" for [2024, 2023, 2022] */
+const range = (years: number[]) =>
+  years.length > 1 ? `${years.at(-1)}–${years[0]}` : String(years[0] ?? "");
+
+/** "2024" or "2023–2024": the years after `last` and before `year` */
+const yearsBetween = (last: number, year: number) =>
+  year - last === 2 ? String(last + 1) : `${last + 1}–${year - 1}`;
+
+function ItemLine({
+  item,
+  badge,
+  note,
+}: {
+  item: ChecklistItem;
+  badge?: string;
+  note?: string;
+}) {
   return (
     <li>
       <span className={b.flag}>{item.kind}</span>
@@ -22,6 +38,7 @@ function ItemLine({ item, badge }: { item: ChecklistItem; badge?: string }) {
           </span>
         )}
         {badge && <span className={styles.badge}>{badge}</span>}
+        {note && <div className={b.muted}>{note}</div>}
         <div>
           {item.documents.map((d, i) => (
             <span key={d.id}>
@@ -39,8 +56,8 @@ function ItemLine({ item, badge }: { item: ChecklistItem; badge?: string }) {
 }
 
 /**
- * Tax-season checklist: forms received for a tax year vs. the year before
- * (/documents/tax?year=2025).
+ * Tax-season checklist: forms received for a tax year vs. the few years
+ * before, plus gaps in those years (/documents/tax?year=2025).
  */
 export default function TaxChecklistPage() {
   const [year, setYear] = useState<number | null>(null);
@@ -86,7 +103,8 @@ export default function TaxChecklistPage() {
           <h1>Tax checklist</h1>
           <div className={styles.muted}>
             Forms for a tax year usually arrive between December and April.
-            Compared with the year before by form, sender and person.
+            Compared with the three years before by form, sender and person, so
+            something missed last year shows up too.
           </div>
         </div>
         <div className={styles.headerActions}>
@@ -119,22 +137,56 @@ export default function TaxChecklistPage() {
           <section className={`${styles.panel} ${b.section}`}>
             <h2>
               <span>
-                <i className="fas fa-question-circle" /> Missing: had it for{" "}
-                {data.year - 1} ({data.missing.length})
+                <i className="fas fa-question-circle" /> Missing: came in{" "}
+                {range(data.comparedYears)} ({data.missing.length})
               </span>
             </h2>
             {data.missing.length === 0 ? (
               <div className={styles.muted}>
-                Nothing from {data.year - 1} is missing.
+                Nothing from {range(data.comparedYears)} is missing.
               </div>
             ) : (
               <ul className={b.list}>
                 {data.missing.map((item) => (
-                  <ItemLine key={item.key} item={item} />
+                  <ItemLine
+                    key={item.key}
+                    item={item}
+                    badge={`last seen ${item.lastSeenYear}`}
+                    note={
+                      item.lastSeenYear < data.year - 1
+                        ? `Also not seen for ${yearsBetween(item.lastSeenYear, data.year)}: may have ended, or was missed.`
+                        : undefined
+                    }
+                  />
                 ))}
               </ul>
             )}
           </section>
+
+          {data.gaps.length > 0 && (
+            <section className={`${styles.panel} ${b.section}`}>
+              <h2>
+                <span>
+                  <i className="fas fa-history" /> Possibly missed in earlier
+                  years ({data.gaps.length})
+                </span>
+              </h2>
+              <div className={styles.muted}>
+                These came in the years before and after, but not that year. The
+                documents shown are from the next year it came.
+              </div>
+              <ul className={b.list}>
+                {data.gaps.map((item) => (
+                  <ItemLine
+                    key={`${item.year}-${item.key}`}
+                    item={item}
+                    badge={`missing ${item.year}`}
+                    note={`Came in ${[...item.seenYears].sort().join(", ")}`}
+                  />
+                ))}
+              </ul>
+            </section>
+          )}
 
           <section className={`${styles.panel} ${b.section}`}>
             <h2>
