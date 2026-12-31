@@ -1,6 +1,7 @@
 import exifReader from "exif-reader";
 import mammoth from "mammoth";
 import sharp from "sharp";
+import { straightenPhoto } from "./enhance";
 import type { DocumentKind } from "./fileTypes";
 import { imagePart, streamCompletion } from "./llm";
 import { cleanOcrText, findRepetitionStart } from "./repetition";
@@ -35,12 +36,16 @@ export interface ExtractOptions {
   visionModel: string | null;
   ocrConcurrency?: number;
   onProgress?: (fraction: number) => Promise<void> | void;
+  /** Images: straighten the page (crop, keystone, curl) for the page image */
+  straighten?: boolean;
 }
 
 export interface ExtractResult {
   pages: ExtractedPage[];
   ocrMethod: "text_layer" | "vision" | "mixed" | "plain_text" | "transcription";
   capturedAt?: Date;
+  /** The page image was straightened (see enhance.ts straightenPhoto) */
+  straightened?: boolean;
 }
 
 const RENDER_DPI = 200;
@@ -241,6 +246,7 @@ export async function extractDocument(
 ): Promise<ExtractResult> {
   let pages: ExtractedPage[];
   let capturedAt: Date | undefined;
+  let straightened = false;
 
   switch (options.kind) {
     case "pdf":
@@ -248,7 +254,15 @@ export async function extractDocument(
       break;
     case "image": {
       capturedAt = await readCapturedAt(buffer);
-      const out = await toJpeg(buffer, options.maxEdge);
+      let source = buffer;
+      if (options.straighten) {
+        const s = await straightenPhoto(buffer).catch(() => null);
+        if (s?.applied) {
+          source = s.buffer;
+          straightened = true;
+        }
+      }
+      const out = await toJpeg(source, options.maxEdge);
       pages = [
         {
           pageNumber: 1,
@@ -316,7 +330,7 @@ export async function extractDocument(
       ? "mixed"
       : ((pages[0]?.method ?? "plain_text") as ExtractResult["ocrMethod"]);
 
-  return { pages, ocrMethod, capturedAt };
+  return { pages, ocrMethod, capturedAt, straightened };
 }
 
 /**
@@ -327,10 +341,16 @@ export async function renderPageImage(
   buffer: Buffer,
   kind: DocumentKind,
   pageNumber: number,
-  options: { maxEdge: number; dpi?: number },
+  options: { maxEdge: number; dpi?: number; straighten?: boolean },
 ): Promise<{ jpeg: Buffer; width: number; height: number }> {
   if (kind === "image") {
     if (pageNumber !== 1) throw new Error("Images have a single page");
+    if (options.straighten) {
+      const s = await straightenPhoto(buffer, {
+        maxEdge: Math.max(options.maxEdge, 3000),
+      }).catch(() => null);
+      if (s?.applied) return toJpeg(s.buffer, options.maxEdge);
+    }
     return toJpeg(buffer, options.maxEdge);
   }
   if (kind !== "pdf") {

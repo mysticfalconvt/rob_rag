@@ -8,6 +8,7 @@ import {
   storageKeys,
 } from "../storage";
 import { checkForDuplicate } from "./duplicates";
+import { shouldStraighten } from "./enhance";
 import { extractDocument, makeThumbnail } from "./extract";
 import { detectFileType } from "./fileTypes";
 import { indexDocument } from "./indexing";
@@ -75,6 +76,9 @@ export async function processDocument(
 
       const result = await extractDocument(original, {
         kind: type.kind,
+        straighten:
+          type.kind === "image" &&
+          (await shouldStraighten(doc.straighten, doc.source, original)),
         maxEdge,
         forceOcr: Boolean(payload.forceOcr || settings?.ocrAlwaysVision),
         visionModel,
@@ -131,6 +135,7 @@ export async function processDocument(
             ocrModel: usedVision ? visionModel : null,
             thumbnailKey,
             capturedAt: doc.capturedAt ?? result.capturedAt ?? null,
+            pagesStraightened: Boolean(result.straightened),
           },
         }),
       ]);

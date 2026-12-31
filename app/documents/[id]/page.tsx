@@ -76,6 +76,12 @@ export default function DocumentDetailPage() {
   const [reocrTarget, setReocrTarget] = useState<number | "all" | null>(null);
   const [reocrNote, setReocrNote] = useState("");
   const [reocrRetag, setReocrRetag] = useState(false);
+  /** Straighten panel: open, with a preview of the straightened page */
+  const [straightenOpen, setStraightenOpen] = useState(false);
+  const [straightenPreview, setStraightenPreview] = useState<{
+    url: string | null;
+    error: string | null;
+  } | null>(null);
   // Citation deep links: ?page=N (scroll to a page) and ?q= (highlight text)
   const [focus, setFocus] = useState<{
     page: number | null;
@@ -278,6 +284,57 @@ export default function DocumentDetailPage() {
     }
   };
 
+  const openStraighten = async () => {
+    setStraightenOpen(true);
+    setStraightenPreview(null);
+    try {
+      const res = await fetch(`/api/library/documents/${id}/straighten`);
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        setStraightenPreview({
+          url: null,
+          error: body?.error ?? "Could not straighten this photo",
+        });
+        return;
+      }
+      setStraightenPreview({
+        url: URL.createObjectURL(await res.blob()),
+        error: null,
+      });
+    } catch {
+      setStraightenPreview({
+        url: null,
+        error: "Could not straighten this photo",
+      });
+    }
+  };
+
+  const closeStraighten = () => {
+    if (straightenPreview?.url) URL.revokeObjectURL(straightenPreview.url);
+    setStraightenPreview(null);
+    setStraightenOpen(false);
+  };
+
+  const chooseStraighten = async (straighten: boolean) => {
+    setError(null);
+    try {
+      await fetchJson(`/api/library/documents/${id}/straighten`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ straighten }),
+      });
+      closeStraighten();
+      setNotice(
+        straighten
+          ? "Straightening the page and re-reading it…"
+          : "Switching back to the photo as taken and re-reading it…",
+      );
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not update the page");
+    }
+  };
+
   const reocr = async () => {
     if (!doc || reocrTarget === null) return;
     setError(null);
@@ -473,6 +530,18 @@ export default function DocumentDetailPage() {
           >
             <i className="fas fa-eye" /> Re-OCR
           </button>
+          {isImage && (
+            <button
+              type="button"
+              className={styles.button}
+              disabled={busy}
+              onClick={straightenOpen ? closeStraighten : openStraighten}
+              title="Crop to the page and correct the camera angle and curl. The original photo is kept."
+            >
+              <i className="fas fa-crop-alt" />{" "}
+              {doc.pagesStraightened ? "Straightened" : "Straighten"}
+            </button>
+          )}
           <button
             type="button"
             className={styles.buttonDanger}
@@ -516,6 +585,74 @@ export default function DocumentDetailPage() {
       {doc.status === "ready" && doc.statusMessage && (
         <div className={`${styles.banner} ${styles.bannerWarn}`}>
           <i className="fas fa-info-circle" /> {doc.statusMessage}
+        </div>
+      )}
+      {straightenOpen && (
+        <div className={styles.reocrForm}>
+          <span>
+            {doc.pagesStraightened
+              ? "The page image is straightened from the photo. "
+              : ""}
+            Straightening crops to the page and corrects the camera angle and
+            gentle curl. Preview and OCR use the straightened page; the original
+            photo is always kept.
+          </span>
+          <div className={styles.straightenCompare}>
+            <figure>
+              {/* biome-ignore lint/performance/noImgElement: authenticated API image */}
+              <img src={doc.fileUrl} alt="Document as taken" />
+              <figcaption>As taken</figcaption>
+            </figure>
+            <figure>
+              {straightenPreview?.url ? (
+                // biome-ignore lint/performance/noImgElement: blob preview
+                <img src={straightenPreview.url} alt="Straightened page" />
+              ) : (
+                <div className={styles.straightenPlaceholder}>
+                  {straightenPreview?.error ?? (
+                    <>
+                      <i className="fas fa-spinner fa-spin" /> Finding the page…
+                    </>
+                  )}
+                </div>
+              )}
+              <figcaption>Straightened</figcaption>
+            </figure>
+          </div>
+          <div className={styles.inlineForm}>
+            {straightenPreview?.url && (
+              <button
+                type="button"
+                className={`${styles.buttonPrimary} ${styles.small}`}
+                disabled={busy}
+                onClick={() => chooseStraighten(true)}
+              >
+                <i className="fas fa-check" /> Use straightened
+              </button>
+            )}
+            {(doc.pagesStraightened || doc.straighten !== false) && (
+              <button
+                type="button"
+                className={`${styles.button} ${styles.small}`}
+                disabled={busy}
+                onClick={() => chooseStraighten(false)}
+                title={
+                  doc.pagesStraightened
+                    ? "Go back to the photo as taken"
+                    : "Never straighten this photo automatically"
+                }
+              >
+                Use photo as taken
+              </button>
+            )}
+            <button
+              type="button"
+              className={`${styles.buttonGhost} ${styles.small}`}
+              onClick={closeStraighten}
+            >
+              Close
+            </button>
+          </div>
         </div>
       )}
       {doc.duplicateOf && (

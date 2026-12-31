@@ -73,6 +73,8 @@ export async function reocrPages(payload: ReocrPayload, ctx: JobContext) {
       const { jpeg } = await renderPageImage(original, type.kind, n, {
         maxEdge,
         dpi: REOCR_DPI,
+        // Read the same straightened page the page image shows
+        straighten: doc.pagesStraightened,
       });
       newText.set(n, await ocrPageImage(jpeg, visionModel, payload.note));
       await ctx.setProgress(((i + 1) / wanted.length) * 80);

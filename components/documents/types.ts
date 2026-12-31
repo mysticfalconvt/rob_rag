@@ -70,6 +70,10 @@ export interface DocumentDetail extends LibraryDocument {
   duplicateOf: { id: string; title: string } | null;
   /** Documents suspected to be copies of this one */
   duplicates: { id: string; title: string }[];
+  /** Straighten setting: null = automatic for camera photos */
+  straighten?: boolean | null;
+  /** The page images were straightened from the photo */
+  pagesStraightened?: boolean;
   pages: DocumentPage[];
   job: {
     status: string;
