@@ -1,26 +1,149 @@
+import exifReader from "exif-reader";
 import sharp from "sharp";
+import { findPageOutline, planWarp, renderWarp } from "./pageWarp";
 
 /**
  * Server-side cleanup of phone photos of documents, before PDF combine and OCR.
  *
  * What it does:
  *  - auto-orients by EXIF
- *  - crops to the page when the page is clearly a bright rectangle on a darker
- *    background (axis-aligned bounding box of the largest bright region, kept
- *    only when the region fills that box well, i.e. the page is roughly
- *    straight); falls back to trimming uniform borders (scanner margins)
+ *  - straightens the page (straightenPhoto: finds its four corners, undoes
+ *    the camera angle and gentle curl, crops to it); when no page outline is
+ *    convincing, falls back to an axis-aligned crop of a straight bright page
+ *    on a darker background, then to trimming uniform borders
  *  - stretches contrast/brightness (1st–99th percentile), light sharpen
  *  - caps the long edge and re-encodes as JPEG
  *
- * What it does not do: perspective correction (warping a tilted page into a
- * rectangle) or deskew. A tilted page is left uncropped rather than cropped
- * wrongly.
+ * What it does not do: flatten creases or curl in the middle of a page that
+ * its edges don't show (that needs a learned dewarping model).
  *
  * Never throws: on any failure the original bytes come back.
  */
 
 export const ENHANCE_MAX_EDGE = 3000;
 const ANALYSIS_EDGE = 400;
+/** Size of the copy the page outline is searched on */
+const OUTLINE_EDGE = 500;
+/** Trim this fraction off each side after straightening (edge slivers) */
+const STRAIGHTEN_INSET = 0.006;
+
+export interface StraightenResult {
+  /** JPEG: the straightened page, or the oriented photo when not applied */
+  buffer: Buffer;
+  applied: boolean;
+  /** Why it was not applied */
+  reason?: string;
+  /** How much the page's edges bowed (fraction of its size) */
+  curl?: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Find the page in a photo and warp it to a flat rectangle: corrects the
+ * camera angle (keystone), rotation, and curl the page's edges show; crops
+ * the background away. Takes about half a second for a 12-megapixel photo.
+ * Leaves the photo alone (applied: false) when the outline isn't convincing.
+ */
+export async function straightenPhoto(
+  input: Buffer,
+  options: { maxEdge?: number; tidy?: boolean } = {},
+): Promise<StraightenResult> {
+  const maxEdge = options.maxEdge ?? ENHANCE_MAX_EDGE;
+  const { data, info } = await sharp(input, { failOn: "none" })
+    .rotate()
+    .flatten({ background: "#ffffff" })
+    .resize({
+      width: maxEdge,
+      height: maxEdge,
+      fit: "inside",
+      withoutEnlargement: true,
+    })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const raw = { width: info.width, height: info.height, channels: 3 as const };
+  const asIs = async (reason: string): Promise<StraightenResult> => ({
+    buffer: await sharp(data, { raw }).jpeg({ quality: 88 }).toBuffer(),
+    applied: false,
+    reason,
+    width: info.width,
+    height: info.height,
+  });
+
+  const small = await sharp(data, { raw })
+    .resize({ width: OUTLINE_EDGE, height: OUTLINE_EDGE, fit: "inside" })
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const found = findPageOutline(
+    new Uint8Array(small.data),
+    small.info.width,
+    small.info.height,
+  );
+  if ("reason" in found) return asIs(found.reason);
+
+  const plan = planWarp(found.outline, info.width / small.info.width);
+  if (plan.width < 200 || plan.height < 200) return asIs("page too small");
+  const warped = renderWarp(
+    new Uint8Array(data),
+    info.width,
+    info.height,
+    plan,
+  );
+  const dx = Math.round(plan.width * STRAIGHTEN_INSET);
+  const dy = Math.round(plan.height * STRAIGHTEN_INSET);
+  let out = sharp(Buffer.from(warped), {
+    raw: { width: plan.width, height: plan.height, channels: 3 },
+  }).extract({
+    left: dx,
+    top: dy,
+    width: plan.width - 2 * dx,
+    height: plan.height - 2 * dy,
+  });
+  if (options.tidy !== false) {
+    out = out.normalise({ lower: 1, upper: 99 }).sharpen({ sigma: 0.6 });
+  }
+  return {
+    buffer: await out.jpeg({ quality: 88, mozjpeg: true }).toBuffer(),
+    applied: true,
+    curl: plan.curl,
+    width: plan.width - 2 * dx,
+    height: plan.height - 2 * dy,
+  };
+}
+
+/** Sources whose images are photos taken to capture a document */
+const PHOTO_SOURCES = new Set(["camera", "matrix"]);
+
+/**
+ * Should a stored image document's page image be straightened?
+ * `setting` is Document.straighten: true/false decide; null means
+ * automatically, for photos (camera/Matrix sources, or EXIF from a camera).
+ */
+export async function shouldStraighten(
+  setting: boolean | null,
+  source: string,
+  original: Buffer,
+): Promise<boolean> {
+  if (setting !== null) return setting;
+  return PHOTO_SOURCES.has(source) || (await isCameraPhoto(original));
+}
+
+/**
+ * Does the image carry a camera's EXIF make or model? Phone photos do;
+ * screenshots, scans and exported images usually don't. Used to decide which
+ * images get straightened automatically.
+ */
+export async function isCameraPhoto(image: Buffer): Promise<boolean> {
+  try {
+    const meta = await sharp(image).metadata();
+    if (!meta.exif) return false;
+    const exif = exifReader(meta.exif);
+    return Boolean(exif.Image?.Make || exif.Image?.Model);
+  } catch {
+    return false;
+  }
+}
 
 export interface EnhanceResult {
   buffer: Buffer;
@@ -175,7 +298,20 @@ export async function enhanceDocumentPhoto(
 ): Promise<EnhanceResult> {
   const steps: string[] = [];
   try {
-    // 1. Orient and cap size
+    // 1. Straighten the page when its outline is clear
+    const straight = await straightenPhoto(input, { tidy: false });
+    if (straight.applied) {
+      steps.push("oriented", "straightened page");
+      const buffer = await sharp(straight.buffer)
+        .normalise({ lower: 1, upper: 99 })
+        .sharpen({ sigma: 0.8 })
+        .jpeg({ quality: 85, mozjpeg: true })
+        .toBuffer();
+      steps.push("normalized", "sharpened");
+      return { buffer, enhanced: true, steps };
+    }
+
+    // Otherwise: orient and cap size
     const oriented = await sharp(input, { failOn: "none" })
       .rotate()
       .flatten({ background: "#ffffff" })

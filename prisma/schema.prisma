@@ -619,6 +619,12 @@ model Document {
   duplicateScore   Float?
   duplicateStatus  String? // suspected | dismissed
   processedAt      DateTime?
+  /// Straighten photographed pages (crop, camera angle, curl) for the page
+  /// images: null = automatically for camera photos, true = try, false = never.
+  /// The original file is never changed.
+  straighten       Boolean?
+  /// The current page images were straightened
+  pagesStraightened Boolean  @default(false)
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 

@@ -94,14 +94,17 @@ export async function GET(req: NextRequest, { params }: Params) {
     canChangeVisibility: !doc.ownerUserId || doc.ownerUserId === auth.user.id,
     duplicateOf,
     duplicates: doc.duplicates,
+    straighten: doc.straighten,
+    pagesStraightened: doc.pagesStraightened,
     pages: doc.pages.map((p) => ({
       pageNumber: p.pageNumber,
       text: p.text,
       width: p.width,
       height: p.height,
       ocrMethod: p.ocrMethod,
+      // Versioned: page images are cached, and change when reprocessed
       imageUrl: p.imageKey
-        ? `/api/library/documents/${id}/pages/${p.pageNumber}`
+        ? `/api/library/documents/${id}/pages/${p.pageNumber}?v=${doc.processedAt?.getTime() ?? 0}`
         : null,
     })),
     job,
