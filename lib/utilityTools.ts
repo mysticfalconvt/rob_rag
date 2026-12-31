@@ -3,15 +3,14 @@ import { z } from "zod";
 import { createReminderTool, listRemindersTool, cancelReminderTool } from "./tools/reminderTool";
 import { saveAssistantResponseTool } from "./tools/noteTool";
 import { webSearchTool, deepResearchTool, isWebSearchToolAvailable, isDeepResearchToolAvailable } from "./tools/webSearchTool";
+import { localISODate, userTimeZone } from "./timezone";
 
 /**
  * Generate utility tools for common operations like date/time calculations
  */
 export function generateUtilityTools(): DynamicStructuredTool[] {
   const tools: DynamicStructuredTool[] = [
-    createCurrentDateTimeTool(),
-    createDateCalculationTool(),
-    createDateDifferenceTool(),
+    createDateMathTool(),
     createReminderTool,
     listRemindersTool,
     cancelReminderTool,
@@ -28,282 +27,113 @@ export function generateUtilityTools(): DynamicStructuredTool[] {
   return tools;
 }
 
-/**
- * Tool to get current date and time in various formats
- */
-function createCurrentDateTimeTool(): DynamicStructuredTool {
-  return new DynamicStructuredTool({
-    name: "get_current_datetime",
-    description:
-      "Get the current date and time in America/New_York timezone (EST/EDT). Useful for answering questions about 'today', 'now', 'current time', etc.",
-    schema: z.object({
-      format: z
-        .enum(["iso", "date", "time", "datetime", "timestamp"])
-        .default("datetime")
-        .describe(
-          "Output format: 'iso' (ISO 8601), 'date' (YYYY-MM-DD), 'time' (HH:MM:SS), 'datetime' (readable date and time), 'timestamp' (Unix milliseconds)",
-        ),
-      timezone: z
-        .string()
-        .optional()
-        .describe(
-          "Optional timezone (e.g., 'America/New_York', 'America/Los_Angeles', 'Europe/London'). Defaults to America/New_York (EST/EDT).",
-        ),
-    }),
-    func: async ({ format, timezone }) => {
-      try {
-        const now = new Date();
-        // Default to America/New_York if no timezone specified
-        const tz = timezone || "America/New_York";
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-        let result: string;
-        switch (format) {
-          case "iso":
-            // For ISO, show the time in the specified timezone
-            result = now
-              .toLocaleString("en-US", {
-                timeZone: tz,
-                year: "numeric",
-                month: "2-digit",
-                day: "2-digit",
-                hour: "2-digit",
-                minute: "2-digit",
-                second: "2-digit",
-                hour12: false,
-              })
-              .replace(
-                /(\d+)\/(\d+)\/(\d+),\s(\d+):(\d+):(\d+)/,
-                "$3-$1-$2T$4:$5:$6",
-              );
-            break;
-          case "date":
-            result = now.toLocaleDateString("en-CA", { timeZone: tz }); // en-CA gives YYYY-MM-DD
-            break;
-          case "time":
-            result = now.toLocaleTimeString("en-US", {
-              timeZone: tz,
-              hour12: false,
-              hour: "2-digit",
-              minute: "2-digit",
-              second: "2-digit",
-            });
-            break;
-          case "timestamp":
-            result = now.getTime().toString();
-            break;
-          case "datetime":
-          default:
-            result = now.toLocaleString("en-US", {
-              timeZone: tz,
-              weekday: "long",
-              year: "numeric",
-              month: "long",
-              day: "numeric",
-              hour: "2-digit",
-              minute: "2-digit",
-              second: "2-digit",
-            });
-        }
-
-        // Get timezone abbreviation (EST/EDT, PST/PDT, etc.)
-        const tzAbbr = now
-          .toLocaleTimeString("en-US", {
-            timeZone: tz,
-            timeZoneName: "short",
-          })
-          .split(" ")
-          .pop();
-
-        return JSON.stringify({
-          success: true,
-          currentDateTime: result,
-          format,
-          timezone: tz,
-          timezoneAbbr: tzAbbr,
-          timestamp: now.getTime(),
-        });
-      } catch (error) {
-        return JSON.stringify({
-          success: false,
-          error: error instanceof Error ? error.message : "Unknown error",
-        });
-      }
-    },
+function readableDate(d: Date): string {
+  return d.toLocaleDateString("en-US", {
+    timeZone: "UTC",
+    weekday: "long",
+    year: "numeric",
+    month: "long",
+    day: "numeric",
   });
 }
 
+/** A YYYY-MM-DD (or "today") as a UTC-midnight Date, or null. */
+function parseDay(value: string | undefined): Date | null {
+  const raw = (value || "").trim().toLowerCase();
+  const iso = !raw || raw === "today" ? localISODate() : raw;
+  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso}T00:00:00Z` : iso);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 /**
- * Tool to calculate dates (add/subtract days, months, years)
+ * One tool for date arithmetic (it replaced get_current_datetime,
+ * calculate_date and calculate_date_difference: three schemas re-sent on
+ * every model step for what is one small job). Today's date is already in the
+ * system prompt, so the model rarely needs this at all.
  */
-function createDateCalculationTool(): DynamicStructuredTool {
+function createDateMathTool(): DynamicStructuredTool {
   return new DynamicStructuredTool({
-    name: "calculate_date",
+    name: "date_math",
     description:
-      "Calculate a date by adding or subtracting days, weeks, months, or years from a given date. Useful for questions like 'what's 90 days from now' or 'what was the date 2 weeks ago'.",
+      "Date arithmetic: 'shift' a date by days/weeks/months/years (\"90 days from now\"), 'between' two dates (\"how many days until Christmas\"), or 'now' for the exact time in another time zone. Today's date is already in your instructions.",
     schema: z.object({
-      startDate: z
+      operation: z.enum(["shift", "between", "now"]),
+      date: z
         .string()
         .optional()
-        .describe(
-          "Starting date in YYYY-MM-DD format. If not provided, uses current date.",
-        ),
-      operation: z
-        .enum(["add", "subtract"])
-        .describe("Whether to add or subtract time"),
-      amount: z.number().int().positive().describe("Amount to add/subtract"),
-      unit: z
-        .enum(["days", "weeks", "months", "years"])
-        .describe("Unit of time to add/subtract"),
+        .describe("YYYY-MM-DD; default today. For 'between', the first date."),
+      amount: z
+        .number()
+        .int()
+        .optional()
+        .describe("For 'shift': how much; negative goes back in time"),
+      unit: z.enum(["days", "weeks", "months", "years"]).optional(),
+      otherDate: z
+        .string()
+        .optional()
+        .describe("For 'between': the second date (default today)"),
+      timezone: z
+        .string()
+        .optional()
+        .describe("For 'now': IANA zone, e.g. Europe/London"),
     }),
-    func: async ({ startDate, operation, amount, unit }) => {
+    func: async ({ operation, date, amount, unit, otherDate, timezone }) => {
       try {
-        const start = startDate ? new Date(startDate) : new Date();
-
-        // Validate start date
-        if (isNaN(start.getTime())) {
-          return JSON.stringify({
-            success: false,
-            error: "Invalid start date format. Use YYYY-MM-DD",
-          });
-        }
-
-        const result = new Date(start);
-        const multiplier = operation === "add" ? 1 : -1;
-        const value = amount * multiplier;
-
-        switch (unit) {
-          case "days":
-            result.setDate(result.getDate() + value);
-            break;
-          case "weeks":
-            result.setDate(result.getDate() + value * 7);
-            break;
-          case "months":
-            result.setMonth(result.getMonth() + value);
-            break;
-          case "years":
-            result.setFullYear(result.getFullYear() + value);
-            break;
-        }
-
-        return JSON.stringify({
-          success: true,
-          startDate: start.toISOString().split("T")[0],
-          resultDate: result.toISOString().split("T")[0],
-          operation: `${operation} ${amount} ${unit}`,
-          readableResult: result.toLocaleDateString("en-US", {
+        if (operation === "now") {
+          const tz = timezone || userTimeZone();
+          const now = new Date();
+          return `${now.toLocaleString("en-US", {
+            timeZone: tz,
             weekday: "long",
             year: "numeric",
             month: "long",
             day: "numeric",
-          }),
-        });
-      } catch (error) {
-        return JSON.stringify({
-          success: false,
-          error: error instanceof Error ? error.message : "Unknown error",
-        });
-      }
-    },
-  });
-}
-
-/**
- * Tool to calculate the difference between two dates
- */
-function createDateDifferenceTool(): DynamicStructuredTool {
-  return new DynamicStructuredTool({
-    name: "calculate_date_difference",
-    description:
-      "Calculate the difference between two dates. Returns the difference in days, weeks, months, and years. Useful for questions like 'how many days until Christmas' or 'how long ago was that date'.",
-    schema: z.object({
-      startDate: z.string().describe("First date in YYYY-MM-DD format"),
-      endDate: z
-        .string()
-        .optional()
-        .describe(
-          "Second date in YYYY-MM-DD format. If not provided, uses current date.",
-        ),
-      unit: z
-        .enum(["days", "weeks", "months", "years", "all"])
-        .default("all")
-        .describe("Unit to return the difference in, or 'all' for all units"),
-    }),
-    func: async ({ startDate, endDate, unit }) => {
-      try {
-        const start = new Date(startDate);
-        const end = endDate ? new Date(endDate) : new Date();
-
-        // Validate dates
-        if (isNaN(start.getTime())) {
-          return JSON.stringify({
-            success: false,
-            error: "Invalid start date format. Use YYYY-MM-DD",
-          });
-        }
-        if (isNaN(end.getTime())) {
-          return JSON.stringify({
-            success: false,
-            error: "Invalid end date format. Use YYYY-MM-DD",
-          });
+            hour: "numeric",
+            minute: "2-digit",
+            second: "2-digit",
+            timeZoneName: "short",
+          })} (${tz})`;
         }
 
-        // Calculate difference in milliseconds
-        const diffMs = Math.abs(end.getTime() - start.getTime());
+        const start = parseDay(date);
+        if (!start) return `Couldn't read date "${date}". Use YYYY-MM-DD.`;
 
-        // Convert to different units
-        const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
-        const diffWeeks = Math.floor(diffDays / 7);
-        const diffMonths = Math.floor(diffDays / 30.44); // Average month length
-        const diffYears = Math.floor(diffDays / 365.25); // Account for leap years
-
-        // Determine direction
-        const direction = end.getTime() > start.getTime() ? "future" : "past";
-
-        const result: any = {
-          success: true,
-          startDate: start.toISOString().split("T")[0],
-          endDate: end.toISOString().split("T")[0],
-          direction,
-        };
-
-        if (unit === "all") {
-          result.difference = {
-            days: diffDays,
-            weeks: diffWeeks,
-            months: diffMonths,
-            years: diffYears,
-          };
-          result.readable = `${diffDays} days (${diffWeeks} weeks, ${diffMonths} months, ${diffYears} years)`;
-        } else {
-          let value: number;
-          switch (unit) {
-            case "days":
-              value = diffDays;
-              break;
-            case "weeks":
-              value = diffWeeks;
-              break;
-            case "months":
-              value = diffMonths;
-              break;
-            case "years":
-              value = diffYears;
-              break;
-            default:
-              value = diffDays;
+        if (operation === "shift") {
+          if (amount === undefined || !unit) {
+            return "For 'shift', give amount and unit.";
           }
-          result.difference = value;
-          result.unit = unit;
-          result.readable = `${value} ${unit}`;
+          const result = new Date(start);
+          if (unit === "days") result.setUTCDate(result.getUTCDate() + amount);
+          if (unit === "weeks") result.setUTCDate(result.getUTCDate() + amount * 7);
+          if (unit === "months" || unit === "years") {
+            // Jan 31 + 1 month = Feb 28/29, not Mar 3
+            const months = unit === "months" ? amount : amount * 12;
+            const day = result.getUTCDate();
+            result.setUTCDate(1);
+            result.setUTCMonth(result.getUTCMonth() + months);
+            const lastDay = new Date(
+              Date.UTC(result.getUTCFullYear(), result.getUTCMonth() + 1, 0),
+            ).getUTCDate();
+            result.setUTCDate(Math.min(day, lastDay));
+          }
+          return `${start.toISOString().slice(0, 10)} ${amount >= 0 ? "+" : "−"} ${Math.abs(amount)} ${unit} = ${result.toISOString().slice(0, 10)} (${readableDate(result)})`;
         }
 
-        return JSON.stringify(result);
+        const end = parseDay(otherDate);
+        if (!end) return `Couldn't read date "${otherDate}". Use YYYY-MM-DD.`;
+        const days = Math.round((end.getTime() - start.getTime()) / DAY_MS);
+        const abs = Math.abs(days);
+        // Whole calendar months/years, counted the way people do
+        const [a, b] = days >= 0 ? [start, end] : [end, start];
+        let months =
+          (b.getUTCFullYear() - a.getUTCFullYear()) * 12 +
+          (b.getUTCMonth() - a.getUTCMonth());
+        if (b.getUTCDate() < a.getUTCDate()) months--;
+        return `From ${start.toISOString().slice(0, 10)} to ${end.toISOString().slice(0, 10)}: ${days} days${days < 0 ? " (the second date is earlier)" : ""} = ${Math.floor(abs / 7)} weeks ${abs % 7} days ≈ ${months} months ≈ ${Math.floor(months / 12)} years.`;
       } catch (error) {
-        return JSON.stringify({
-          success: false,
-          error: error instanceof Error ? error.message : "Unknown error",
-        });
+        return `Date math failed: ${error instanceof Error ? error.message : "unknown error"}`;
       }
     },
   });

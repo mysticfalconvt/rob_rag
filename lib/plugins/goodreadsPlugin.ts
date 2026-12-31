@@ -1,13 +1,14 @@
-import {
-  DataSourcePlugin,
+import type {
   DataSourceCapabilities,
+  DataSourcePlugin,
   MetadataField,
   QueryParams,
-  ToolDefinition,
   ScanResult,
+  ToolDefinition,
 } from "../dataSourceRegistry";
-import { SearchResult } from "../retrieval";
 import prisma from "../prisma";
+import type { SearchResult } from "../retrieval";
+import { localISODate } from "../timezone";
 
 /**
  * Goodreads data source plugin
@@ -103,6 +104,18 @@ export class GoodreadsPlugin implements DataSourcePlugin {
 
       if (params.userId) {
         where.userId = params.userId;
+      } else if (params.reader || params.askingUserId) {
+        // Whose shelves: the named reader, else the person asking (if they
+        // have a Goodreads account), else everyone's.
+        const { findReader } = await import("../readingSummary");
+        const reader = await findReader(
+          typeof params.reader === "string" ? params.reader : undefined,
+          params.reader ? undefined : String(params.askingUserId),
+        );
+        if (reader) where.userId = reader.id;
+        else if (params.reader) {
+          throw new Error(`No Goodreads reader named ${params.reader}.`);
+        }
       }
 
       if (params.minRating !== undefined || params.maxRating !== undefined) {
@@ -116,17 +129,30 @@ export class GoodreadsPlugin implements DataSourcePlugin {
       }
 
       if (params.author) {
-        where.bookAuthor = params.author;
+        where.bookAuthor = {
+          contains: String(params.author),
+          mode: "insensitive",
+        };
       }
 
+      // Read dates are calendar dates stored as UTC midnight; a bare
+      // YYYY-MM-DD end date covers that whole day.
       if (params.startDate || params.endDate) {
+        const bound = (value: string, end: boolean) => {
+          const v = String(value).trim();
+          if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+            return `${v}T${end ? "23:59:59.999" : "00:00:00.000"}Z`;
+          }
+          const d = new Date(v);
+          if (Number.isNaN(d.getTime())) {
+            throw new Error(`Couldn't read date "${v}". Use YYYY-MM-DD.`);
+          }
+          return d.toISOString();
+        };
         where.dateRead = {};
-        if (params.startDate) {
-          where.dateRead.gte = new Date(params.startDate).toISOString();
-        }
-        if (params.endDate) {
-          where.dateRead.lte = new Date(params.endDate).toISOString();
-        }
+        if (params.startDate)
+          where.dateRead.gte = bound(params.startDate, false);
+        if (params.endDate) where.dateRead.lte = bound(params.endDate, true);
       }
 
       if (params.minReadCount !== undefined) {
@@ -163,96 +189,61 @@ export class GoodreadsPlugin implements DataSourcePlugin {
         score: 1.0, // Metadata query doesn't have similarity score
       }));
     } catch (error) {
+      // Surface it: the tool reports the error instead of "0 books"
       console.error("[GoodreadsPlugin] Error querying by metadata:", error);
-      return [];
+      throw error;
     }
   }
 
   getAvailableTools(): ToolDefinition[] {
     return [
       {
-        name: "search_goodreads_by_rating",
+        name: "search_goodreads_books",
         description:
-          "Query the Goodreads database to get an ACCURATE count and list of books by rating. ALWAYS use this tool when the user asks 'how many' or wants to count books with a specific rating. This queries the database directly and returns ALL matching books (up to 100), not just the ones in the current context. Essential for counting queries.",
+          "Find and count books on Goodreads shelves by author, rating, date read or shelf (all filters optional and combinable). Returns an ACCURATE count plus the list. For a whole year/month recap or stats use goodreads_reading_summary instead.",
         parameters: [
+          {
+            name: "reader",
+            type: "string",
+            required: false,
+            description:
+              "Reader's first name (e.g. Kathy). Omit for the person asking.",
+          },
+          {
+            name: "author",
+            type: "string",
+            required: false,
+            description: "Author name (partial match)",
+          },
           {
             name: "minRating",
             type: "number",
             required: false,
-            description:
-              "Minimum rating (1-5 stars). Use minRating=5 to find 5-star books.",
+            description: "Minimum stars, 1-5 (5 = only 5-star books)",
           },
           {
             name: "maxRating",
             type: "number",
             required: false,
-            description:
-              "Maximum rating (1-5 stars). Use maxRating=5 with minRating=5 to find exactly 5-star books.",
+            description: "Maximum stars, 1-5",
           },
-          {
-            name: "author",
-            type: "string",
-            required: false,
-            description: "Filter by specific author name",
-          },
-          {
-            name: "limit",
-            type: "number",
-            required: false,
-            description:
-              "Maximum number of results to return (default: 500). Should capture all books in most cases.",
-          },
-        ],
-      },
-      {
-        name: "search_goodreads_by_date_read",
-        description:
-          "Search for books from Goodreads by the date they were read. Use this to count or find books read in a specific time period, or get reading history. Returns the total count and list of matching books.",
-        parameters: [
           {
             name: "startDate",
             type: "string",
             required: false,
-            description: "Start date in ISO format (YYYY-MM-DD)",
+            description: "Read on or after, YYYY-MM-DD",
           },
           {
             name: "endDate",
             type: "string",
             required: false,
-            description: "End date in ISO format (YYYY-MM-DD)",
+            description: "Read on or before, YYYY-MM-DD (inclusive)",
           },
           {
-            name: "limit",
-            type: "number",
-            required: false,
-            description:
-              "Maximum number of results to return (default: 500). Should capture all books in most cases.",
-          },
-        ],
-      },
-      {
-        name: "search_goodreads_by_author",
-        description:
-          "Search for books from Goodreads by author name. Use this to count or find books by a specific author, optionally filtered by rating. Returns the total count and list of matching books.",
-        parameters: [
-          {
-            name: "author",
+            name: "shelf",
             type: "string",
-            required: true,
-            description: "Author name to search for",
-          },
-          {
-            name: "minRating",
-            type: "number",
             required: false,
-            description: "Minimum rating filter (1-5 stars)",
-          },
-          {
-            name: "limit",
-            type: "number",
-            required: false,
-            description:
-              "Maximum number of results to return (default: 500). Should capture all books in most cases.",
+            description: "Shelf name, e.g. read, currently-reading, to-read",
           },
         ],
       },
@@ -377,7 +368,7 @@ export class GoodreadsPlugin implements DataSourcePlugin {
       const year =
         Number.isInteger(Number(params.year)) && Number(params.year) > 1900
           ? Number(params.year)
-          : new Date().getFullYear();
+          : Number(localISODate().slice(0, 4));
       const from =
         typeof params.startDate === "string" && ymd.test(params.startDate)
           ? params.startDate
@@ -386,7 +377,7 @@ export class GoodreadsPlugin implements DataSourcePlugin {
         typeof params.endDate === "string" && ymd.test(params.endDate)
           ? params.endDate
           : typeof params.startDate === "string" && ymd.test(params.startDate)
-            ? new Date().toISOString().slice(0, 10)
+            ? localISODate()
             : `${year}-12-31`;
       return await getReadingSummary(reader.id, reader.name, from, to);
     } catch (error) {

@@ -120,6 +120,15 @@ export default function TaxChecklistPage() {
               </option>
             ))}
           </select>
+          {year !== null && (
+            <Link
+              className={styles.button}
+              href={`/?document=${encodeURIComponent(`documents?preset=tax&year=${year}`)}`}
+              title="Ask questions about this year's tax documents"
+            >
+              <i className="fas fa-comments" /> Chat about these
+            </Link>
+          )}
         </div>
       </div>
 

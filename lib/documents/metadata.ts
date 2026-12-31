@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import prisma from "../prisma";
+import { localISODate } from "../timezone";
 import {
   chatCompletion,
   cosineSimilarity,
@@ -139,7 +140,7 @@ export function buildExtractionPrompt(
 
   return `You file household documents. Read the document (first page image and extracted text) and return its metadata as JSON.
 
-Today's date: ${context.today.toISOString().slice(0, 10)}
+Today's date: ${localISODate(context.today)}
 ${context.filename ? `Original filename: ${context.filename}\n` : ""}${context.capturedAt ? `Photo/scan taken: ${context.capturedAt.toISOString().slice(0, 10)}\n` : ""}${vocab.householdAddress ? `Household address: ${vocab.householdAddress}\n` : ""}${hintLines.length ? `\nVALUES FROM THE PREVIOUS FILING SYSTEM (often right, sometimes wrong or machine-generated; verify against the document):\n${hintLines.join("\n")}\n` : ""}
 FIELDS
 - title: short and specific, e.g. "Chase Visa statement - March 2025", "Dr. Patel visit summary", "2024 W-2 - Rob - Acme". No file extensions. Write any date in the title as month name and year, matching documentDate. When the same kind of document exists per person (W-2, report card, vaccination record, license), include the person's first name. Spell household names exactly as in HOUSEHOLD PEOPLE even if the scan misreads them.

@@ -5,12 +5,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CollectionsBar, {
   type DocumentCollectionItem,
 } from "@/components/documents/CollectionsBar";
+import DuplicatesView from "@/components/documents/DuplicatesView";
 import {
   ActiveFilterChips,
   type ActiveFilters,
   SmartFilterButton,
 } from "@/components/documents/SmartFilter";
-import DuplicatesView from "@/components/documents/DuplicatesView";
 import TextPreview from "@/components/documents/TextPreview";
 import {
   fetchJson,
@@ -22,7 +22,11 @@ import {
 import UpcomingPanel from "@/components/documents/UpcomingPanel";
 import UploadPanel from "@/components/documents/UploadPanel";
 import ZipDownloadButton from "@/components/documents/ZipDownloadButton";
-import type { CollectionFilter } from "@/lib/documents/collections";
+import {
+  type CollectionFilter,
+  filterToSearchParams,
+  isEmptyFilter,
+} from "@/lib/documents/collections";
 import type { NlFilterResult } from "@/lib/documents/nlFilter";
 import styles from "./documents.module.css";
 
@@ -660,6 +664,19 @@ export default function DocumentsPage() {
             Clear
           </button>
         )}
+        {view === "all" &&
+          data &&
+          data.total > 0 &&
+          !isEmptyFilter(currentFilter) && (
+            <Link
+              className={styles.button}
+              href={`/?document=${encodeURIComponent(`documents?${filterToSearchParams(currentFilter)}`)}`}
+              title="Ask questions about just these documents"
+            >
+              <i className="fas fa-comments"></i> Chat about these ({data.total}
+              )
+            </Link>
+          )}
         {view === "all" && data && data.total > 0 && (
           <ZipDownloadButton
             url={`/api/library/documents/export?${filterQuery}`}

@@ -1,4 +1,6 @@
+import type { SummaryCache } from "../contextWindow";
 import prisma from "../prisma";
+import type { ToolTraceEntry } from "./loop";
 import type { Channel } from "./types";
 
 /**
@@ -179,4 +181,83 @@ export async function touchConversation(conversationId: string) {
     where: { id: conversationId },
     data: { updatedAt: new Date() },
   });
+}
+
+/** The conversation's saved rolling summary, if any. */
+export async function loadContextSummary(
+  conversationId: string,
+): Promise<SummaryCache | null> {
+  const row = await prisma.conversation.findUnique({
+    where: { id: conversationId },
+    select: { contextSummary: true },
+  });
+  if (!row?.contextSummary) return null;
+  try {
+    const parsed = JSON.parse(row.contextSummary);
+    return typeof parsed?.summary === "string" &&
+      typeof parsed?.count === "number"
+      ? parsed
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveContextSummary(
+  conversationId: string,
+  cache: SummaryCache,
+) {
+  await prisma.conversation.update({
+    where: { id: conversationId },
+    data: { contextSummary: JSON.stringify(cache) },
+  });
+}
+
+const NOTE_RESULT_CHARS = 1500;
+const NOTES_TOTAL_CHARS = 6000;
+
+/** Compact, readable record of a reply's tool calls (for follow-ups). */
+export function formatToolNotes(trace: ToolTraceEntry[]): string {
+  let out = "";
+  for (const t of trace) {
+    const args = JSON.stringify(t.args ?? {});
+    const result =
+      t.result.length > NOTE_RESULT_CHARS
+        ? `${t.result.slice(0, NOTE_RESULT_CHARS)} …`
+        : t.result;
+    const entry = `- ${t.tool}(${args.length > 300 ? `${args.slice(0, 300)}…` : args})${t.ok ? "" : " [failed]"}:\n${result}\n`;
+    if (out.length + entry.length > NOTES_TOTAL_CHARS) break;
+    out += entry;
+  }
+  return out.trim();
+}
+
+export async function saveToolNotes(
+  messageId: string,
+  trace: ToolTraceEntry[],
+) {
+  const notes = formatToolNotes(trace);
+  if (!notes) return;
+  await prisma.message.update({
+    where: { id: messageId },
+    data: { toolNotes: notes },
+  });
+}
+
+/**
+ * Tool notes from the assistant's last reply in this conversation, as long as
+ * that reply came right before the current question.
+ */
+export async function loadPreviousToolNotes(
+  conversationId: string,
+  currentUserMessageId: string,
+): Promise<string | null> {
+  const recent = await prisma.message.findMany({
+    where: { conversationId, NOT: { id: currentUserMessageId } },
+    orderBy: { createdAt: "desc" },
+    take: 2,
+    select: { role: true, toolNotes: true },
+  });
+  const last = recent.find((m) => m.role === "assistant");
+  return last?.toolNotes ?? null;
 }

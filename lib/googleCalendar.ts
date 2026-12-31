@@ -2,6 +2,43 @@ import { google } from "googleapis";
 import prisma from "./prisma";
 import { generateEmbedding } from "./ai";
 import { insertChunk } from "./pgvector";
+import {
+  endOfLocalDay,
+  formatDateOnly,
+  formatLocal,
+  isISODate,
+  startOfLocalDay,
+} from "./timezone";
+
+/**
+ * Bump when the embedded text format changes, so the next sync re-indexes
+ * every event once. 2: times written in household time instead of UTC.
+ */
+const CALENDAR_EMBED_VERSION = 2;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * All-day events are stored as UTC midnights (Google sends bare dates). Spot
+ * them so they print as dates, not "7:00 PM the evening before".
+ */
+export function isAllDayRange(start: Date, end: Date): boolean {
+  const midnight = (d: Date) =>
+    d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0;
+  const span = end.getTime() - start.getTime();
+  return midnight(start) && midnight(end) && span > 0 && span % DAY_MS === 0;
+}
+
+/** "Start: … / End: …" lines for an event, in household time. */
+export function eventTimeLines(start: Date, end: Date): string {
+  if (isAllDayRange(start, end)) {
+    const last = new Date(end.getTime() - DAY_MS);
+    return last.getTime() > start.getTime()
+      ? `When: ${formatDateOnly(start)} – ${formatDateOnly(last)} (all day)`
+      : `When: ${formatDateOnly(start)} (all day)`;
+  }
+  return `Start: ${formatLocal(start)}\nEnd: ${formatLocal(end)}`;
+}
 
 // Sync lock to prevent concurrent sync operations
 let syncInProgress = false;
@@ -217,7 +254,15 @@ export async function listCalendars() {
 export async function fetchCalendarEvents(
   calendarIds: string[],
   timeMin?: Date,
-  timeMax?: Date
+  timeMax?: Date,
+  options: {
+    /** Also return cancelled/deleted events (status "cancelled"). */
+    includeCancelled?: boolean;
+    /** Filled with calendars that failed to load. */
+    failures?: { calendarId: string; error: string }[];
+    /** Filled with calendars that loaded completely. */
+    okCalendars?: Set<string>;
+  } = {},
 ) {
   try {
     const oauth2Client = await getOAuthClient();
@@ -228,29 +273,33 @@ export async function fetchCalendarEvents(
 
     for (const calendarId of calendarIds) {
       try {
-        const response = await calendar.events.list({
-          calendarId,
-          timeMin: timeMin?.toISOString() || new Date(Date.now() - 365 * 24 * 60 * 60 * 1000).toISOString(), // Default: 1 year ago
-          timeMax: timeMax?.toISOString(),
-          singleEvents: true,
-          orderBy: "startTime",
-          maxResults: 2500,
-        });
-
-        const events = response.data.items || [];
+        const events: any[] = [];
+        let pageToken: string | undefined;
+        do {
+          const response = await calendar.events.list({
+            calendarId,
+            timeMin:
+              timeMin?.toISOString() ||
+              new Date(Date.now() - 365 * DAY_MS).toISOString(), // Default: 1 year ago
+            timeMax: timeMax?.toISOString(),
+            singleEvents: true,
+            orderBy: "startTime",
+            maxResults: 2500,
+            showDeleted: options.includeCancelled ?? false,
+            pageToken,
+          });
+          events.push(...(response.data.items || []));
+          pageToken = response.data.nextPageToken || undefined;
+        } while (pageToken);
 
         // Get calendar name
         const calendarInfo = await calendar.calendars.get({ calendarId });
         const calendarName = calendarInfo.data.summary || calendarId;
 
         for (const event of events) {
-          // Skip birthday events at fetch time
-          if (event.eventType === "birthday") {
-            console.log(`[GoogleCalendar] Skipping birthday event during fetch: ${event.summary}`);
-            continue;
-          }
+          // Skip birthday events (from Google Contacts) at fetch time
+          if (event.eventType === "birthday") continue;
           if (event.source?.title === "Birthdays" || event.source?.title?.includes("Contacts")) {
-            console.log(`[GoogleCalendar] Skipping contacts/birthday event during fetch: ${event.summary}`);
             continue;
           }
 
@@ -260,6 +309,7 @@ export async function fetchCalendarEvents(
             calendarName,
           });
         }
+        options.okCalendars?.add(calendarId);
       } catch (error) {
         // Check if this is an auth error
         if (isAuthError(error)) {
@@ -270,6 +320,10 @@ export async function fetchCalendarEvents(
           );
         }
         console.error(`[GoogleCalendar] Error fetching events from ${calendarId}:`, error);
+        options.failures?.push({
+          calendarId,
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
     }
 
@@ -310,29 +364,34 @@ export async function syncCalendarEvents() {
     const calendarIds = JSON.parse(settings.googleCalendarIds) as string[];
     console.log(`[GoogleCalendar] Syncing ${calendarIds.length} calendars...`);
 
-    // Fetch events
-    const events = await fetchCalendarEvents(calendarIds);
+    // Fetch a year back and a year ahead, following every page. Cancelled
+    // events come too, so ones deleted in Google can be removed here.
+    const timeMin = new Date(Date.now() - 365 * DAY_MS);
+    const timeMax = new Date(Date.now() + 365 * DAY_MS);
+    const failures: { calendarId: string; error: string }[] = [];
+    const okCalendars = new Set<string>();
+    const events = await fetchCalendarEvents(calendarIds, timeMin, timeMax, {
+      includeCancelled: true,
+      failures,
+      okCalendars,
+    });
     console.log(`[GoogleCalendar] Fetched ${events.length} events`);
 
     let created = 0;
     let updated = 0;
+    let unchanged = 0;
+    const seen = new Set<string>();
+
+    const existingRows = await prisma.calendarEvent.findMany({
+      where: { calendarId: { in: calendarIds } },
+    });
+    const existingById = new Map(existingRows.map((e) => [e.eventId, e]));
 
     for (const event of events) {
-      if (!event.id || !event.start) continue;
-
-      // Skip cancelled events
-      if (event.status === "cancelled") continue;
-
+      if (!event.id || event.status === "cancelled" || !event.start) continue;
       // Skip birthday events (from Google Contacts)
-      // Birthday events typically have eventType: "birthday" or source.title includes "Birthdays"
-      if (event.eventType === "birthday") {
-        console.log(`[GoogleCalendar] Skipping birthday event: ${event.summary}`);
-        continue;
-      }
-
-      // Also check if the event source indicates it's from contacts/birthdays
+      if (event.eventType === "birthday") continue;
       if (event.source?.title === "Birthdays" || event.source?.title?.includes("Contacts")) {
-        console.log(`[GoogleCalendar] Skipping contacts/birthday event: ${event.summary}`);
         continue;
       }
 
@@ -340,11 +399,7 @@ export async function syncCalendarEvents() {
       const endTime = event.end?.dateTime || event.end?.date || startTime;
 
       if (!startTime) continue;
-
-      // Check if event exists
-      const existing = await prisma.calendarEvent.findUnique({
-        where: { eventId: event.id },
-      });
+      seen.add(event.id);
 
       const eventData = {
         eventId: event.id,
@@ -360,7 +415,25 @@ export async function syncCalendarEvents() {
         htmlLink: event.htmlLink || null,
       };
 
+      const existing = existingById.get(event.id);
       if (existing) {
+        // Only write real changes: an update bumps updatedAt, which makes the
+        // indexer re-embed the event.
+        const same =
+          existing.calendarId === eventData.calendarId &&
+          existing.calendarName === eventData.calendarName &&
+          existing.title === eventData.title &&
+          existing.description === eventData.description &&
+          existing.location === eventData.location &&
+          existing.startTime.getTime() === eventData.startTime.getTime() &&
+          existing.endTime.getTime() === eventData.endTime.getTime() &&
+          existing.attendees === eventData.attendees &&
+          existing.recurringEventId === eventData.recurringEventId &&
+          existing.htmlLink === eventData.htmlLink;
+        if (same) {
+          unchanged++;
+          continue;
+        }
         await prisma.calendarEvent.update({
           where: { id: existing.id },
           data: eventData,
@@ -374,15 +447,56 @@ export async function syncCalendarEvents() {
       }
     }
 
+    // Remove events that are gone from Google (deleted or cancelled), but only
+    // from the window start on and only for calendars that loaded fully —
+    // a calendar that errored must not lose its events. Calendars no longer
+    // selected are cleared too. Chunks go with them (cascade).
+    // Past events older than the window are kept as history; occurrences
+    // beyond it are recurring-event copies the old unbounded fetch expanded
+    // decades ahead, so they go too.
+    const staleIds = existingRows
+      .filter(
+        (e) =>
+          okCalendars.has(e.calendarId) &&
+          !seen.has(e.eventId) &&
+          e.startTime >= timeMin,
+      )
+      .map((e) => e.id);
+    let removed = 0;
+    for (let i = 0; i < staleIds.length; i += 1000) {
+      removed += (
+        await prisma.calendarEvent.deleteMany({
+          where: { id: { in: staleIds.slice(i, i + 1000) } },
+        })
+      ).count;
+    }
+    const unselected = (
+      await prisma.calendarEvent.deleteMany({
+        where: { calendarId: { notIn: calendarIds } },
+      })
+    ).count;
+
+    console.log(
+      `[GoogleCalendar] Sync: ${created} created, ${updated} updated, ${unchanged} unchanged, ${removed + unselected} removed`,
+    );
+
+    if (failures.length > 0) {
+      // Don't stamp a successful sync; the health check and sync status
+      // should show that something is wrong.
+      throw new Error(
+        `Couldn't sync ${failures.length} calendar${failures.length === 1 ? "" : "s"}: ${failures
+          .map((f) => `${f.calendarId} (${f.error})`)
+          .join("; ")}`,
+      );
+    }
+
     // Update last synced timestamp
     await prisma.settings.update({
       where: { id: "singleton" },
       data: { googleLastSynced: new Date() },
     });
 
-    console.log(`[GoogleCalendar] Sync complete: ${created} created, ${updated} updated`);
-
-    return { created, updated, total: events.length };
+    return { created, updated, removed: removed + unselected, total: events.length };
   } finally {
     syncInProgress = false;
   }
@@ -412,7 +526,7 @@ export async function indexCalendarEvents(onlyNew: boolean = false) {
     if (onlyNew) {
       events = events.filter((event) => {
         // Never indexed
-        if (!event.lastEmbedded || !event.embeddingVersion) {
+        if (!event.lastEmbedded || event.embeddingVersion !== CALENDAR_EMBED_VERSION) {
           return true;
         }
         // Changed since last embedding (event moved, title changed, etc.)
@@ -447,8 +561,7 @@ export async function indexCalendarEvents(onlyNew: boolean = false) {
         const content = `
 Event: ${event.title}
 Calendar: ${event.calendarName || "Unknown"}
-Start: ${event.startTime.toLocaleString()}
-End: ${event.endTime.toLocaleString()}
+${eventTimeLines(event.startTime, event.endTime)}
 ${event.location ? `Location: ${event.location}` : ""}
 ${attendeeList ? `Attendees: ${attendeeList}` : ""}
 ${event.description ? `Description: ${event.description}` : ""}
@@ -492,11 +605,16 @@ ${event.description ? `Description: ${event.description}` : ""}
         }
 
         // Update event embedding metadata
+        // Write updatedAt explicitly with the same instant: Prisma's automatic
+        // @updatedAt would land a few ms after lastEmbedded, which made every
+        // event look "changed" and re-embed on every sync.
+        const embeddedAt = new Date();
         await prisma.calendarEvent.update({
           where: { id: event.id },
           data: {
-            embeddingVersion: 1,
-            lastEmbedded: new Date(),
+            embeddingVersion: CALENDAR_EMBED_VERSION,
+            lastEmbedded: embeddedAt,
+            updatedAt: embeddedAt,
           },
         }).catch((updateError) => {
           // Event might have been deleted during processing
@@ -578,24 +696,20 @@ export async function getUpcomingEvents(
     let timeMin: Date;
     let timeMax: Date;
 
+    // YYYY-MM-DD bounds are whole days in household time (the server runs
+    // in UTC, so setHours() would cut "today" off at 7 PM Eastern).
     if (startDate) {
-      // If startDate is provided, parse it
-      timeMin = new Date(startDate);
-      // Set to start of day in local timezone
-      timeMin.setHours(0, 0, 0, 0);
+      timeMin = isISODate(startDate) ? startOfLocalDay(startDate) : new Date(startDate);
     } else {
       // Default to now
       timeMin = new Date();
     }
 
     if (endDate) {
-      // If endDate is provided, parse it
-      timeMax = new Date(endDate);
-      // Set to end of day in local timezone
-      timeMax.setHours(23, 59, 59, 999);
+      timeMax = isISODate(endDate) ? endOfLocalDay(endDate) : new Date(endDate);
     } else {
       // Use days parameter to calculate end date from start
-      timeMax = new Date(timeMin.getTime() + days * 24 * 60 * 60 * 1000);
+      timeMax = new Date(timeMin.getTime() + days * DAY_MS);
     }
 
     const events = await fetchCalendarEvents(calendarIds, timeMin, timeMax);

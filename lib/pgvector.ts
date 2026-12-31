@@ -91,14 +91,21 @@ function buildSourceWhereClause(
     | "custom_ocr"
     | "none"
     | string[],
-  filePathFilter?: string,
+  filePathFilter?: string | string[],
 ): string {
   const conditions: string[] = [];
+  const quotePath = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
-  // Restrict to a single document (single-doc chat)
-  if (filePathFilter && filePathFilter.trim()) {
-    const escaped = filePathFilter.replace(/'/g, "''");
-    conditions.push(`"filePath" = '${escaped}'`);
+  // Restrict to one document (single-doc chat) or a set (scoped chat)
+  if (Array.isArray(filePathFilter)) {
+    // An empty scope matches nothing rather than everything
+    conditions.push(
+      filePathFilter.length
+        ? `"filePath" IN (${filePathFilter.map(quotePath).join(",")})`
+        : "FALSE",
+    );
+  } else if (filePathFilter && filePathFilter.trim()) {
+    conditions.push(`"filePath" = ${quotePath(filePathFilter)}`);
   }
 
   // Handle source filtering
@@ -142,7 +149,7 @@ export async function searchWithPgVector(
     | "custom_ocr"
     | "none"
     | string[],
-  filePathFilter?: string,
+  filePathFilter?: string | string[],
 ): Promise<SearchResult[]> {
   const vectorStr = embeddingToSql(queryEmbedding);
 
@@ -262,7 +269,7 @@ export async function searchKeyword(
   queryEmbedding: number[],
   limit: number = 8,
   sourceFilter?: Parameters<typeof buildSourceWhereClause>[0],
-  filePathFilter?: string,
+  filePathFilter?: string | string[],
 ): Promise<SearchResult[]> {
   const vectorStr = embeddingToSql(queryEmbedding);
   const whereClause = buildSourceWhereClause(sourceFilter, filePathFilter);

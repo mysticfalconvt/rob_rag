@@ -79,7 +79,8 @@ export async function PATCH(
 
     const { id } = await params;
     const body = await req.json();
-    const { name, schedule, enabled, query, matrixRoomId, syncSource } = body;
+    const { name, schedule, enabled, query, matrixRoomId, syncSource, oneTime } =
+      body;
 
     // Check if task exists
     const existingTask = await prisma.scheduledTask.findUnique({
@@ -97,6 +98,7 @@ export async function PATCH(
     if (query !== undefined) updateData.query = query;
     if (matrixRoomId !== undefined) updateData.matrixRoomId = matrixRoomId;
     if (syncSource !== undefined) updateData.syncSource = syncSource;
+    if (typeof oneTime === "boolean") updateData.oneTime = oneTime;
 
     // If schedule is updated, validate and calculate nextRun
     if (schedule !== undefined) {
@@ -112,6 +114,26 @@ export async function PATCH(
           },
           { status: 400 },
         );
+      }
+    }
+
+    // Turning a task back on: its saved nextRun is probably in the past,
+    // which would fire it on the next tick. Start from the next real time.
+    if (
+      enabled === true &&
+      updateData.nextRun === undefined &&
+      (!existingTask.enabled ||
+        !existingTask.nextRun ||
+        existingTask.nextRun < new Date())
+    ) {
+      try {
+        updateData.nextRun = CronExpressionParser.parse(existingTask.schedule, {
+          tz: appConfig.USER_TIMEZONE,
+        })
+          .next()
+          .toDate();
+      } catch {
+        // invalid saved schedule: leave nextRun alone
       }
     }
 

@@ -259,6 +259,25 @@ export function filterFromSearchParams(p: URLSearchParams): CollectionFilter {
   });
 }
 
+/** The inverse of filterFromSearchParams (for links like "Chat about these"). */
+export function filterToSearchParams(filter: CollectionFilter): string {
+  const p = new URLSearchParams();
+  if (filter.q) p.set("q", filter.q);
+  for (const id of filter.types ?? []) p.append("type", id);
+  for (const id of filter.correspondents ?? []) p.append("correspondent", id);
+  for (const id of filter.people ?? []) p.append("person", id);
+  for (const id of filter.tags ?? []) p.append("tag", id);
+  if (filter.from) p.set("from", filter.from);
+  if (filter.to) p.set("to", filter.to);
+  if (filter.year !== undefined) p.set("year", String(filter.year));
+  else if (filter.relativeYear !== undefined) {
+    p.set("relativeYear", String(filter.relativeYear));
+  }
+  if (filter.preset) p.set("preset", filter.preset);
+  if (filter.review) p.set("review", "1");
+  return p.toString();
+}
+
 export function isEmptyFilter(filter: CollectionFilter): boolean {
   return Object.keys(filter).length === 0;
 }

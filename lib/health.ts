@@ -234,13 +234,22 @@ const checkJobs: Check = async () => {
       select: { type: true, lastError: true },
       take: 20,
     }),
-    prisma.job.count({
-      where: {
-        status: "queued",
-        createdAt: { lt: new Date(Date.now() - 12 * HOUR) },
-        runAfter: { lt: new Date() },
-      },
-    }),
+    // Old queued jobs only mean trouble if nothing is getting done: a big
+    // import legitimately leaves jobs waiting for hours.
+    (async () => {
+      const waiting = await prisma.job.count({
+        where: {
+          status: "queued",
+          createdAt: { lt: new Date(Date.now() - 12 * HOUR) },
+          runAfter: { lt: new Date() },
+        },
+      });
+      if (!waiting) return 0;
+      const recentlyFinished = await prisma.job.count({
+        where: { finishedAt: { gte: new Date(Date.now() - HOUR) } },
+      });
+      return recentlyFinished ? 0 : waiting;
+    })(),
     prisma.document.count({ where: { status: "error" } }),
   ]);
   const results: HealthCheck[] = [];
@@ -257,7 +266,7 @@ const checkJobs: Check = async () => {
       key: "jobs-stuck",
       label: "Background jobs",
       status: "warn",
-      message: `${stuck} job(s) waiting more than 12 hours; is the worker running?`,
+      message: `${stuck} job(s) waiting more than 12 hours and nothing finished in the last hour; is the worker running?`,
     });
   }
   if (docErrors) {
@@ -279,20 +288,134 @@ const checkJobs: Check = async () => {
 };
 
 const checkScheduledTasks: Check = async () => {
-  const tasks = await prisma.scheduledTask.findMany({
-    where: {
-      enabled: true,
-      lastRunStatus: "failed",
-      type: { not: "health_check" },
-    },
-    select: { id: true, name: true, lastRun: true, lastRunError: true },
+  const [failing, missed, overdue] = await Promise.all([
+    prisma.scheduledTask.findMany({
+      where: {
+        enabled: true,
+        lastRunStatus: "failed",
+        type: { not: "health_check" },
+      },
+      select: { id: true, name: true, lastRun: true, lastRunError: true },
+    }),
+    // One-time reminders are switched off when they run, so a failed one
+    // would otherwise vanish without anyone hearing about it.
+    prisma.scheduledTask.findMany({
+      where: {
+        enabled: false,
+        lastRunStatus: "failed",
+        lastRun: { gte: new Date(Date.now() - 7 * DAY) },
+      },
+      select: { id: true, name: true, lastRun: true, lastRunError: true },
+    }),
+    // Due a while ago but never picked up: the scheduler isn't running (or
+    // is waiting on Matrix).
+    prisma.scheduledTask.findMany({
+      where: {
+        enabled: true,
+        nextRun: { lt: new Date(Date.now() - 15 * 60_000) },
+      },
+      select: { id: true, name: true, nextRun: true },
+    }),
+  ]);
+  return [
+    ...failing.map((t) => ({
+      key: `task-${t.id}`,
+      label: `Scheduled task "${t.name}"`,
+      status: "fail" as const,
+      message: `Last run failed${t.lastRun ? ` ${ago(t.lastRun)}` : ""}: ${short(t.lastRunError, 150) || "unknown error"}`,
+    })),
+    ...missed.map((t) => ({
+      key: `task-missed-${t.id}`,
+      label: `Reminder "${t.name}"`,
+      status: "fail" as const,
+      message: `Was never delivered (failed ${t.lastRun ? ago(t.lastRun) : "recently"}: ${short(t.lastRunError, 120) || "unknown error"}). Re-enable it on the Scheduled page to try again.`,
+    })),
+    ...overdue.map((t) => ({
+      key: `task-overdue-${t.id}`,
+      label: `Scheduled task "${t.name}"`,
+      status: "warn" as const,
+      message: `Was due ${t.nextRun ? ago(t.nextRun) : "a while ago"} but hasn't run`,
+    })),
+  ];
+};
+
+const checkMatrix: Check = async () => {
+  const s = await prisma.settings.findUnique({
+    where: { id: "singleton" },
+    select: { matrixEnabled: true },
   });
-  return tasks.map((t) => ({
-    key: `task-${t.id}`,
-    label: `Scheduled task "${t.name}"`,
-    status: "fail" as const,
-    message: `Last run failed${t.lastRun ? ` ${ago(t.lastRun)}` : ""}: ${short(t.lastRunError, 150) || "unknown error"}`,
-  }));
+  if (!s?.matrixEnabled) return null;
+  // Give a fresh start a few minutes to connect
+  if (process.uptime() < 300) return null;
+  const { matrixClient } = await import("./matrix/client");
+  return matrixClient.isReady()
+    ? { key: "matrix", label: "Matrix", status: "ok", message: "Connected" }
+    : {
+        key: "matrix",
+        label: "Matrix",
+        status: "fail",
+        message:
+          "Not connected: reminders, digests and chat replies can't be sent",
+      };
+};
+
+/** Email-in and watch-folder imports: did the last check hit errors? */
+const checkImports: Check = async () => {
+  const [accounts, settings] = await Promise.all([
+    prisma.emailAccount.findMany({
+      where: { enabled: true, libraryImportEnabled: true },
+      select: {
+        id: true,
+        email: true,
+        libraryImportLastRun: true,
+        libraryImportLastResult: true,
+      },
+    }),
+    prisma.settings.findUnique({
+      where: { id: "singleton" },
+      select: {
+        watchFolderEnabled: true,
+        watchFolderLastRun: true,
+        watchFolderLastResult: true,
+      },
+    }),
+  ]);
+  const errorsOf = (value: unknown): string[] => {
+    const errors = (value as { errors?: unknown } | null)?.errors;
+    return Array.isArray(errors) ? errors.map(String) : [];
+  };
+  const results: HealthCheck[] = [];
+  for (const a of accounts) {
+    const errors = errorsOf(a.libraryImportLastResult);
+    if (!a.libraryImportLastRun) continue;
+    if (Date.now() - a.libraryImportLastRun.getTime() > 2 * DAY) {
+      results.push({
+        key: `email-import-${a.id}`,
+        label: `Email import (${a.email})`,
+        status: "warn",
+        message: `Last checked ${ago(a.libraryImportLastRun)}`,
+      });
+    } else if (errors.length) {
+      results.push({
+        key: `email-import-${a.id}`,
+        label: `Email import (${a.email})`,
+        status: "warn",
+        message: `${errors.length} error(s) last check, e.g. ${short(errors[0], 140)}`,
+      });
+    }
+  }
+  if (settings?.watchFolderEnabled && settings.watchFolderLastRun) {
+    const errors = errorsOf(settings.watchFolderLastResult);
+    if (errors.length) {
+      results.push({
+        key: "watch-folder",
+        label: "Watch folder",
+        status: "warn",
+        message: `${errors.length} file(s) failed last scan, e.g. ${short(errors[0], 140)}`,
+      });
+    }
+  }
+  return results;
 };
 
 const checkEmail: Check = async () => {
@@ -318,7 +441,9 @@ const CHECKS: Array<[string, Check]> = [
   ["Document storage", checkStorageHealth],
   ["Background jobs", checkJobs],
   ["Scheduled tasks", checkScheduledTasks],
+  ["Matrix", checkMatrix],
   ["Email", checkEmail],
+  ["Imports", checkImports],
 ];
 
 export async function runHealthChecks(): Promise<HealthCheck[]> {

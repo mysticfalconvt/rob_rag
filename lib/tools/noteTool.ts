@@ -4,6 +4,7 @@ import { writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { config as appConfig } from "../config";
 import { indexFile } from "../indexer";
+import { localISODate } from "../timezone";
 
 /**
  * Tool to save the assistant's last response as a note
@@ -56,7 +57,7 @@ The note will be saved as a markdown file and automatically indexed for future r
         .replace(/\s+/g, "-")
         .substring(0, 100);
 
-      const timestamp = new Date().toISOString().split("T")[0]; // YYYY-MM-DD
+      const timestamp = localISODate(); // YYYY-MM-DD, household date
       const filename = `${sanitizedTitle}-${timestamp}.md`;
 
       // Create Notes directory if it doesn't exist

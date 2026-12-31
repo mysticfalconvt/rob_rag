@@ -23,9 +23,15 @@ const FOCUS_MAX_SOURCES = Math.max(
   Math.floor(Number(process.env.RAG_FOCUS_SOURCES) || 3),
 );
 /** How many chunks to pull from the winning sources in stage 2 (0 disables). */
+// (Number(undefined) is NaN, which `??` doesn't catch; NaN here silently
+// disabled stage 2. An explicit "0" still turns it off.)
 const FOCUS_LIMIT = Math.max(
   0,
-  Math.floor(Number(process.env.RAG_FOCUS_LIMIT) ?? 12),
+  Math.floor(
+    Number.isFinite(Number.parseFloat(process.env.RAG_FOCUS_LIMIT ?? ""))
+      ? Number(process.env.RAG_FOCUS_LIMIT)
+      : 12,
+  ),
 );
 /** Hard cap on total merged chunks returned (controls context size). */
 const MAX_TOTAL_CHUNKS = Math.max(
@@ -47,7 +53,7 @@ async function keywordHits(
   queryEmbedding: number[],
   limit: number,
   sourceFilter?: Parameters<typeof searchWithPgVector>[2],
-  documentPath?: string,
+  documentPath?: string | string[],
 ): Promise<SearchResult[]> {
   try {
     return await searchKeyword(
@@ -183,7 +189,7 @@ export async function search(
     | "none"
     | string[], // Support array of sources
   onEmbeddingMetrics?: (metrics: LLMCallMetrics) => void | Promise<void>,
-  documentPath?: string,
+  documentPath?: string | string[],
 ): Promise<SearchResult[]> {
   try {
     const queryEmbedding = await generateEmbedding(query, onEmbeddingMetrics);

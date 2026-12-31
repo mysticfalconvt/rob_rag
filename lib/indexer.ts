@@ -185,6 +185,24 @@ export async function cleanupStaleFileIndexes(
     select: { filePath: true, source: true },
   });
 
+  // Safety guard: if the documents folder looks empty or unmounted (a share
+  // that didn't come up, a permissions problem), the scan finds nothing and
+  // every indexed note would be deleted — and then all re-embedded once the
+  // share is back. Refuse when the scan lost most of what's indexed.
+  const missing = dbFiles.filter(
+    (f) =>
+      !allFilesSet.has(f.filePath) &&
+      !excludedPathSegments.some((seg) => f.filePath.includes(seg)),
+  ).length;
+  if (
+    dbFiles.length >= 20 &&
+    (allFiles.length === 0 || missing / dbFiles.length > 0.5)
+  ) {
+    const message = `Skipped cleanup: the scan of ${config.DOCUMENTS_FOLDER_PATH} found ${allFiles.length} files but ${missing} of ${dbFiles.length} indexed files are missing. Is the folder mounted?`;
+    console.error(`[Indexer] ${message}`);
+    throw new Error(message);
+  }
+
   let deleted = 0;
   for (const dbFile of dbFiles) {
     // Remove if file is inside a system-excluded directory (regardless of source)
@@ -237,7 +255,13 @@ export async function scanAllFiles() {
   }
 
   // 2. Remove stale local files (deleted from disk or now excluded from scanning)
-  const localDeleted = await cleanupStaleFileIndexes(allFiles);
+  let localDeleted = 0;
+  try {
+    localDeleted = await cleanupStaleFileIndexes(allFiles);
+  } catch (error) {
+    // Guard tripped (folder empty/unmounted): keep the index, report it
+    console.error("[Indexer] Stale cleanup skipped:", error);
+  }
 
   console.log(
     `Local scan complete. Indexed: ${localIndexed}, Deleted: ${localDeleted}`,

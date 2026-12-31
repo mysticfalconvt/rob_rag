@@ -90,6 +90,7 @@ export async function POST(req: NextRequest) {
       query,
       matrixRoomId,
       syncSource,
+      oneTime,
     } = body;
 
     // Validate required fields
@@ -152,6 +153,7 @@ export async function POST(req: NextRequest) {
         query: query || null,
         matrixRoomId,
         nextRun,
+        oneTime: typeof oneTime === "boolean" ? oneTime : null,
         createdByUserId: session.user.id,
       },
     });

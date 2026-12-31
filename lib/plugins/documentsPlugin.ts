@@ -19,6 +19,7 @@ import {
 } from "../documents/vocabulary";
 import prisma from "../prisma";
 import type { SearchResult } from "../retrieval";
+import { addDaysISO, localISODate } from "../timezone";
 
 /**
  * Document library tools for the chat agent (replaces the Paperless tools
@@ -506,12 +507,9 @@ async function listPersonDocuments(params: QueryParams): Promise<string> {
     ].join("\n");
   }
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localISODate();
   const within = Number(params.withinDays) || 0;
-  const until =
-    within > 0
-      ? new Date(Date.now() + within * 86_400_000).toISOString().slice(0, 10)
-      : null;
+  const until = within > 0 ? addDaysISO(today, within) : null;
   const docs = await prisma.document.findMany({
     where: { AND: [where, { customFields: { not: Prisma.AnyNull } }] },
     include: docInclude,

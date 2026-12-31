@@ -9,6 +9,18 @@ import {
 import { SearchResult } from "../retrieval";
 import prisma from "../prisma";
 import { syncCalendarEvents, indexCalendarEvents, getUpcomingEvents } from "../googleCalendar";
+import {
+  addDaysISO,
+  formatDateOnly,
+  formatLocal,
+  isISODate,
+  localISODate,
+  parseToolDate,
+  relativeRange,
+} from "../timezone";
+
+/** Tool-facing error for a date the model passed that we couldn't read. */
+class BadDateError extends Error {}
 
 /**
  * Google Calendar data source plugin
@@ -78,44 +90,44 @@ export class CalendarPlugin implements DataSourcePlugin {
   }
 
   async queryByMetadata(params: QueryParams): Promise<SearchResult[]> {
-    const limit = params.limit && params.limit > 0 ? params.limit : 500;
+    const limit = params.limit && params.limit > 0 ? Math.min(params.limit, 500) : 200;
+
+    const where: any = {
+      source: this.name,
+    };
+
+    // Date range filtering. Bare YYYY-MM-DD dates cover the whole local day
+    // (so startDate = endDate = one day works), and phrases like "last week"
+    // are understood. A date we can't read is an error the model can fix,
+    // not a silent "0 events".
+    if (params.startDate || params.endDate) {
+      const start = parseToolDate(params.startDate, "start");
+      const end = parseToolDate(params.endDate ?? params.startDate, "end");
+      if (params.startDate && !start) {
+        throw new BadDateError(
+          `Couldn't read startDate "${params.startDate}". Use YYYY-MM-DD (today is ${localISODate()}).`,
+        );
+      }
+      if (params.endDate && !end) {
+        throw new BadDateError(
+          `Couldn't read endDate "${params.endDate}". Use YYYY-MM-DD (today is ${localISODate()}).`,
+        );
+      }
+      where.eventStartTime = {};
+      if (start) where.eventStartTime.gte = start.toISOString();
+      if (end) where.eventStartTime.lte = end.toISOString();
+    }
+
+    const contains = (value: string) => ({
+      contains: value,
+      mode: "insensitive" as const,
+    });
+    if (params.location) where.eventLocation = contains(params.location);
+    if (params.attendee) where.eventAttendees = contains(params.attendee);
+    if (params.calendarName) where.calendarName = contains(params.calendarName);
+    if (params.eventTitle) where.eventTitle = contains(params.eventTitle);
 
     try {
-      const where: any = {
-        source: this.name,
-      };
-
-      // Date range filtering
-      if (params.startDate || params.endDate) {
-        where.eventStartTime = {};
-        if (params.startDate) {
-          where.eventStartTime.gte = new Date(params.startDate).toISOString();
-        }
-        if (params.endDate) {
-          where.eventStartTime.lte = new Date(params.endDate).toISOString();
-        }
-      }
-
-      // Location filtering
-      if (params.location) {
-        where.eventLocation = { contains: params.location };
-      }
-
-      // Attendee filtering
-      if (params.attendee) {
-        where.eventAttendees = { contains: params.attendee };
-      }
-
-      // Calendar name filtering
-      if (params.calendarName) {
-        where.calendarName = { contains: params.calendarName };
-      }
-
-      // Event title filtering
-      if (params.eventTitle) {
-        where.eventTitle = { contains: params.eventTitle };
-      }
-
       const chunks = await prisma.documentChunk.findMany({
         where,
         take: limit,
@@ -138,124 +150,77 @@ export class CalendarPlugin implements DataSourcePlugin {
       }));
     } catch (error) {
       console.error("[CalendarPlugin] Error querying by metadata:", error);
-      return [];
+      throw error;
     }
   }
 
   getAvailableTools(): ToolDefinition[] {
     return [
       {
-        name: "search_calendar_by_date",
+        name: "search_calendar_events",
         description:
-          "Search calendar events by date range. Use this to find events that happened or will happen in a specific time period. Returns all matching events from the indexed database.",
+          "Search past (and indexed future) calendar events by date range, person, place and/or title; filters combine. Returns an accurate count and the events with times.",
         parameters: [
           {
             name: "startDate",
             type: "string",
             required: false,
-            description: "Start date in ISO format (YYYY-MM-DD) or natural language like 'last week'",
+            description: "First day, YYYY-MM-DD (or 'last week', 'last month', 'this year'...)",
           },
           {
             name: "endDate",
             type: "string",
             required: false,
-            description: "End date in ISO format (YYYY-MM-DD)",
+            description: "Last day, inclusive. Omit for a single day.",
           },
-          {
-            name: "limit",
-            type: "number",
-            required: false,
-            description: "Maximum number of results to return (default: 500)",
-          },
-        ],
-      },
-      {
-        name: "search_calendar_by_attendee",
-        description:
-          "Search calendar events by attendee name or email. Use this to find all events with a specific person. Returns all matching events from the indexed database.",
-        parameters: [
           {
             name: "attendee",
             type: "string",
-            required: true,
-            description: "Attendee name or email to search for",
-          },
-          {
-            name: "startDate",
-            type: "string",
             required: false,
-            description: "Optional start date filter (YYYY-MM-DD)",
+            description: "Attendee name or email (partial match)",
           },
-          {
-            name: "endDate",
-            type: "string",
-            required: false,
-            description: "Optional end date filter (YYYY-MM-DD)",
-          },
-          {
-            name: "limit",
-            type: "number",
-            required: false,
-            description: "Maximum number of results to return (default: 500)",
-          },
-        ],
-      },
-      {
-        name: "search_calendar_by_location",
-        description:
-          "Search calendar events by location. Use this to find events at a specific place or venue.",
-        parameters: [
           {
             name: "location",
             type: "string",
-            required: true,
-            description: "Location to search for (partial match)",
+            required: false,
+            description: "Place (partial match)",
+          },
+          {
+            name: "eventTitle",
+            type: "string",
+            required: false,
+            description: "Words in the event title",
           },
           {
             name: "limit",
             type: "number",
             required: false,
-            description: "Maximum number of results to return (default: 500)",
+            description: "Max results (default 200)",
           },
         ],
       },
       {
         name: "get_upcoming_events",
         description:
-          `Get upcoming events from Google Calendar (REAL-TIME from API, not indexed database).
-
-          **When to use:**
-          - "What's on my calendar today?" - Automatically uses full day range
-          - "What's on my calendar this week?" - Automatically uses week range
-          - "What do I have tomorrow?" - Automatically uses tomorrow's full day
-          - "What's coming up?" - Uses next 7 days by default
-
-          **Smart features:**
-          - Automatically detects "today", "this week", "tomorrow" in queries and sets appropriate date ranges
-          - Returns ALL events for the specified period, including past events if within range
-          - Always returns fresh, real-time data from Google Calendar API
-
-          **Do NOT use this for:**
-          - Historical queries like "meetings last month" - use search_calendar_by_date instead
-          - Searching by attendee or location - use specific search tools instead`,
+          "Live events from Google Calendar for a date range (default: the next 7 days). Use for today, tomorrow, this week, or any upcoming dates. For past events, or searching by person or place, use search_calendar_events.",
         parameters: [
           {
             name: "startDate",
             type: "string",
             required: false,
-            description: "Start date in ISO format (YYYY-MM-DD). Leave empty for automatic detection from query.",
+            description: "First day, YYYY-MM-DD (or 'today', 'tomorrow', 'this week', 'next week'). Defaults to today.",
           },
           {
             name: "endDate",
             type: "string",
             required: false,
-            description: "End date in ISO format (YYYY-MM-DD). Leave empty for automatic detection from query.",
+            description: "Last day, inclusive, YYYY-MM-DD. Omit for a single day when startDate is set.",
           },
           {
             name: "days",
             type: "number",
             required: false,
-            description: "Number of days to look ahead (default: 7). Only used if dates aren't auto-detected or specified.",
+            description: "Days to look ahead when no dates are given (default 7).",
           },
         ],
         hasCustomExecution: true,
@@ -268,7 +233,11 @@ export class CalendarPlugin implements DataSourcePlugin {
       console.log("[CalendarPlugin] Starting calendar scan...");
 
       // Sync events from Google
-      const syncResult = await syncCalendarEvents();
+      let syncError: string | null = null;
+      const syncResult = await syncCalendarEvents().catch((error: unknown) => {
+        syncError = error instanceof Error ? error.message : String(error);
+        return { created: 0, updated: 0, removed: 0, total: 0 };
+      });
 
       // Index events - ONLY new/changed events for efficiency
       const indexed = await indexCalendarEvents(true);
@@ -276,7 +245,8 @@ export class CalendarPlugin implements DataSourcePlugin {
       return {
         indexed,
         updated: syncResult.updated,
-        deleted: 0,
+        deleted: syncResult.removed,
+        ...(syncError ? { errors: [syncError] } : {}),
       };
     } catch (error) {
       console.error("[CalendarPlugin] Error during scan:", error);
@@ -315,35 +285,14 @@ export class CalendarPlugin implements DataSourcePlugin {
         const events = await this.getUpcomingEventsRealtime({ ...params, query: originalQuery });
 
         if (events.length === 0) {
-          return "No upcoming events found in the specified time range.";
+          return `No events found (${events.range}).`;
         }
 
         // Format events for LLM consumption
         const formattedEvents = events
           .map((event, index) => {
             let entry = `${index + 1}. **${event.title}**`;
-            entry += `\n   📅 ${new Date(event.start).toLocaleString("en-US", {
-              weekday: "short",
-              month: "short",
-              day: "numeric",
-              year: "numeric",
-              hour: "numeric",
-              minute: "2-digit",
-              hour12: true,
-            })}`;
-
-            if (event.end) {
-              const endDate = new Date(event.end);
-              const startDate = new Date(event.start);
-              // Only show end time if it's different from start
-              if (endDate.getTime() !== startDate.getTime()) {
-                entry += ` - ${endDate.toLocaleString("en-US", {
-                  hour: "numeric",
-                  minute: "2-digit",
-                  hour12: true,
-                })}`;
-              }
-            }
+            entry += `\n   📅 ${formatEventWhen(event.start, event.end)}`;
 
             if (event.location) {
               entry += `\n   📍 ${event.location}`;
@@ -361,8 +310,9 @@ export class CalendarPlugin implements DataSourcePlugin {
           })
           .join("\n\n");
 
-        return `Found ${events.length} upcoming event${events.length > 1 ? "s" : ""}:\n\n${formattedEvents}`;
+        return `Found ${events.length} event${events.length > 1 ? "s" : ""} (${events.range}):\n\n${formattedEvents}`;
       } catch (error) {
+        if (error instanceof BadDateError) return error.message;
         console.error("[CalendarPlugin] Error executing get_upcoming_events:", error);
         return `Error fetching upcoming events: ${error instanceof Error ? error.message : "Unknown error"}`;
       }
@@ -375,72 +325,107 @@ export class CalendarPlugin implements DataSourcePlugin {
    * Special method to handle real-time upcoming events query
    * This bypasses the indexed database and queries Google API directly
    */
-  async getUpcomingEventsRealtime(params: { startDate?: string; endDate?: string; days?: number; query?: string } = {}) {
-    try {
-      let { startDate, endDate, days = 7 } = params;
+  async getUpcomingEventsRealtime(
+    params: { startDate?: string; endDate?: string; days?: number; query?: string } = {},
+  ) {
+    const days = params.days && params.days > 0 ? Math.min(params.days, 90) : 7;
 
-      // Smart handling for "today" queries
-      if (params.query) {
-        const queryLower = params.query.toLowerCase();
-
-        // If query mentions "today", set date range to current day
-        if (queryLower.includes("today") || queryLower.includes("today's")) {
-          const today = new Date();
-          const startOfDay = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 0, 0, 0, 0);
-          const endOfDay = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 23, 59, 59, 999);
-
-          startDate = startOfDay.toISOString().split('T')[0]; // YYYY-MM-DD
-          endDate = endOfDay.toISOString().split('T')[0];
-          console.log(`[CalendarPlugin] Detected 'today' query, using date range: ${startDate} to ${endDate}`);
-        }
-        // If query mentions "this week", set appropriate range
-        else if (queryLower.includes("this week")) {
-          const today = new Date();
-          const startOfWeek = new Date(today.getFullYear(), today.getMonth(), today.getDate() - today.getDay(), 0, 0, 0, 0);
-          const endOfWeek = new Date(today.getFullYear(), today.getMonth(), today.getDate() + (6 - today.getDay()), 23, 59, 59, 999);
-
-          startDate = startOfWeek.toISOString().split('T')[0];
-          endDate = endOfWeek.toISOString().split('T')[0];
-          console.log(`[CalendarPlugin] Detected 'this week' query, using date range: ${startDate} to ${endDate}`);
-        }
-        // If query mentions "tomorrow"
-        else if (queryLower.includes("tomorrow")) {
-          const tomorrow = new Date();
-          tomorrow.setDate(tomorrow.getDate() + 1);
-          const startOfDay = new Date(tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate(), 0, 0, 0, 0);
-          const endOfDay = new Date(tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate(), 23, 59, 59, 999);
-
-          startDate = startOfDay.toISOString().split('T')[0];
-          endDate = endOfDay.toISOString().split('T')[0];
-          console.log(`[CalendarPlugin] Detected 'tomorrow' query, using date range: ${startDate} to ${endDate}`);
-        }
+    // Explicit dates win. Only fall back to the words in the user's message
+    // ("today", "tomorrow", "this week") when the model passed no dates.
+    let startDate = params.startDate?.trim() || undefined;
+    let endDate = params.endDate?.trim() || undefined;
+    if (!startDate && !endDate && params.query) {
+      const q = params.query.toLowerCase();
+      const phrase = ["today", "tomorrow", "this week", "next week"].find((p) =>
+        new RegExp(`\\b${p}\\b`).test(q),
+      );
+      const range = phrase ? relativeRange(phrase) : null;
+      if (range) {
+        startDate = range.start;
+        endDate = range.end;
       }
+    }
 
-      const events = await getUpcomingEvents(days, startDate, endDate);
+    // Normalise words ("tomorrow") into YYYY-MM-DD bounds.
+    const toDay = (value: string | undefined, edge: "start" | "end") => {
+      if (!value) return undefined;
+      if (isISODate(value)) return value;
+      const range = relativeRange(value.toLowerCase());
+      if (range) return edge === "start" ? range.start : range.end;
+      const parsed = parseToolDate(value, edge);
+      if (!parsed) {
+        throw new BadDateError(
+          `Couldn't read ${edge === "start" ? "startDate" : "endDate"} "${value}". Use YYYY-MM-DD (today is ${localISODate()}).`,
+        );
+      }
+      return localISODate(parsed);
+    };
+    const start = toDay(startDate, "start");
+    let end = toDay(endDate, "end");
+    if (start && !end) end = start;
 
-      // Format for LLM consumption
-      return events.map((event) => {
+    const events = start
+      ? await getUpcomingEvents(days, start, end)
+      : await getUpcomingEvents(days);
+    const range = start
+      ? start === end
+        ? formatDateOnly(start)
+        : `${formatDateOnly(start)} – ${formatDateOnly(end ?? start)}`
+      : `next ${days} days`;
+
+    // Format for LLM consumption
+    const mapped = events
+      .map((event) => {
         const startTime = event.start?.dateTime || event.start?.date;
         const endTime = event.end?.dateTime || event.end?.date;
         const attendees = event.attendees
-          ? event.attendees.map((a: any) => a.email || a.displayName).join(", ")
+          ? event.attendees.map((a: any) => a.displayName || a.email).join(", ")
           : "";
 
         return {
           title: event.summary || "(No title)",
-          start: startTime,
-          end: endTime,
+          start: startTime as string,
+          end: endTime as string | undefined,
           location: event.location || "",
           attendees,
           calendarName: event.calendarName,
           htmlLink: event.htmlLink,
         };
-      });
-    } catch (error) {
-      console.error("[CalendarPlugin] Error fetching upcoming events:", error);
-      throw error;
-    }
+      })
+      .sort((a, b) => eventSortKey(a.start) - eventSortKey(b.start));
+    return Object.assign(mapped, { range });
   }
+}
+
+function eventSortKey(value: string): number {
+  return isISODate(value)
+    ? new Date(`${value}T00:00:00Z`).getTime()
+    : new Date(value).getTime();
+}
+
+/**
+ * Human "when" for a Google event, in household time. All-day events come as
+ * bare dates (end is exclusive), which must not be shifted into the evening
+ * before.
+ */
+export function formatEventWhen(start: string, end?: string): string {
+  if (isISODate(start)) {
+    const lastDay = end && isISODate(end) ? addDaysISO(end, -1) : start;
+    return lastDay > start
+      ? `${formatDateOnly(start)} – ${formatDateOnly(lastDay)} (all day)`
+      : `${formatDateOnly(start)} (all day)`;
+  }
+  let text = formatLocal(start);
+  if (end && end !== start) {
+    const sameDay = localISODate(new Date(end)) === localISODate(new Date(start));
+    text += ` – ${formatLocal(
+      end,
+      sameDay
+        ? { hour: "numeric", minute: "2-digit" }
+        : { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" },
+    )}`;
+  }
+  return text;
 }
 
 // Export singleton instance

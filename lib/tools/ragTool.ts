@@ -1,6 +1,5 @@
 import { DynamicStructuredTool } from "@langchain/core/tools";
 import { z } from "zod";
-import { rephraseQuestionIfNeeded } from "../contextBuilder";
 import { visibleDocumentWhere } from "../documents/visibility";
 import { readFileContent } from "../files";
 import {
@@ -16,6 +15,8 @@ export interface RagToolConfig {
   sourceFilter: string | string[] | undefined;
   sourceCount: number;
   documentPath: string | null;
+  /** Scoped chat: search only these document paths (document://id). */
+  scopePaths?: string[] | null;
   userName: string | null;
   userBio: string | null;
   isFirstMessage: boolean;
@@ -73,6 +74,23 @@ export function createRagTool(config: RagToolConfig): DynamicStructuredTool {
           source_filter,
         );
 
+        // Scoped chat ("chat about these documents"): only chunks from the
+        // documents in scope.
+        if (config.scopePaths) {
+          const results = await search(
+            query,
+            25,
+            undefined,
+            config.onEmbeddingMetrics,
+            config.scopePaths,
+          );
+          if (results.length === 0) {
+            return "No passages in the selected documents matched this search. Try other words, or use get_document on one of the listed documents.";
+          }
+          config.onSearchResults?.(results);
+          return (await buildContextFromResults(results)).join("\n\n");
+        }
+
         // Single-document mode
         if (config.documentPath) {
           return await searchSingleDocument(
@@ -82,24 +100,16 @@ export function createRagTool(config: RagToolConfig): DynamicStructuredTool {
           );
         }
 
-        // Enhance the search query for follow-up questions only (resolve
-        // pronouns/references against history).
+        // The agent writes this query itself with the whole conversation in
+        // view, so follow-ups ("what about the second one?") arrive already
+        // resolved — no separate rephrasing model call.
         //
         // We deliberately do NOT inject the user's name/bio into the embedding
         // query. Doing so poisons semantic search: e.g. prefixing "User: Rob
         // Boskind\nBackground: ..." to "boat" made the nearest chunks calendar
         // events named "Rob ..." instead of the user's boat documents. User
         // context belongs in the system prompt, not the retrieval query.
-        let searchQuery = query;
-        if (!config.isFirstMessage) {
-          const { rephrased, wasRephrased } = await rephraseQuestionIfNeeded(
-            query,
-            config.conversationHistory,
-          );
-          if (wasRephrased) {
-            searchQuery = rephrased;
-          }
-        }
+        const searchQuery = query;
 
         // Route query (used to decide whether iterative retrieval is worthwhile
         // on the single-source path).
@@ -351,9 +361,22 @@ async function buildContextFromResults(
   searchResults: SearchResult[],
 ): Promise<string[]> {
   const contextParts: string[] = [];
-  const FULL_CONTENT_MAX_CHARS = 20000; // ~5k tokens per file
-  const MAX_FULL_FILES = 3;
+  // Keep the whole result to a few thousand tokens: every character here is
+  // re-read by the local model on each later step of the conversation turn.
+  const FULL_CONTENT_MAX_CHARS = 8000; // ~2k tokens per file
+  const MAX_FULL_FILES = 2;
+  const TOTAL_BUDGET_CHARS = 16000;
+  let used = 0;
   let fullFilesLoaded = 0;
+  const push = (part: string) => {
+    if (used >= TOTAL_BUDGET_CHARS) return false;
+    const room = TOTAL_BUDGET_CHARS - used;
+    const text =
+      part.length > room ? `${part.slice(0, room)}\n… (cut for length)` : part;
+    contextParts.push(text);
+    used += text.length;
+    return true;
+  };
 
   // Group by file
   const groupedResults: Record<string, SearchResult[]> = {};
@@ -414,7 +437,7 @@ async function buildContextFromResults(
           console.log(
             `[RAGTool] Loading full document: ${result.metadata.fileName} (${reason}, score: ${bestFileScore.toFixed(3)} vs avg: ${avgScore.toFixed(3)})`,
           );
-          contextParts.push(
+          push(
             `Document: ${result.metadata.fileName}\n(Full Content)\n${fullContent}`,
           );
           processedFiles.add(filePath);
@@ -429,13 +452,10 @@ async function buildContextFromResults(
 
     // Chunk mode: add individual chunks for this file
     for (const chunk of fileResults) {
-      if (!processedFiles.has(filePath)) {
-        contextParts.push(
-          `Document: ${chunk.metadata.fileName}\nContent: ${chunk.content}`,
-        );
-      }
+      push(`Document: ${chunk.metadata.fileName}\nContent: ${chunk.content}`);
     }
     processedFiles.add(filePath);
+    if (used >= TOTAL_BUDGET_CHARS) break;
   }
 
   return contextParts;

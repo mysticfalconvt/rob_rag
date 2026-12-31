@@ -31,6 +31,8 @@ export const EMAIL_IMPORT_JOB = "email.import";
 /** Images smaller than this are signature logos / tracking pixels. */
 const MIN_IMAGE_BYTES = 15 * 1024;
 const MAX_MESSAGES_PER_RUN = 50;
+/** A message that keeps failing is left alone after this many tries. */
+export const MAX_IMPORT_ATTEMPTS = 5;
 
 export interface EmailImportAccountResult {
   accountId: string;
@@ -180,21 +182,28 @@ export async function runEmailImportForAccount(
     if (!provider.listImportCandidates || !provider.fetchForImport) {
       throw new Error(`${account.provider} accounts cannot feed the library`);
     }
-    const query = importQueryFor(account);
+    // Everything already handled (or given up on) for this account, so the
+    // provider can look past it to older unprocessed mail.
+    const done = new Set(
+      (
+        await prisma.emailImportRecord.findMany({
+          where: {
+            accountId: account.id,
+            OR: [
+              { status: { in: ["done", "skipped"] } },
+              { status: "error", attempts: { gte: MAX_IMPORT_ATTEMPTS } },
+            ],
+          },
+          select: { messageId: true },
+        })
+      ).map((r) => r.messageId),
+    );
+    const query = {
+      ...importQueryFor(account),
+      isKnown: (id: string) => done.has(id),
+    };
     try {
       const candidates = await provider.listImportCandidates(query);
-      const done = new Set(
-        (
-          await prisma.emailImportRecord.findMany({
-            where: {
-              accountId: account.id,
-              messageId: { in: candidates.map((c) => c.stableId) },
-              status: { in: ["done", "skipped"] },
-            },
-            select: { messageId: true, marked: true },
-          })
-        ).map((r) => r.messageId),
-      );
       for (const candidate of candidates) {
         if (done.has(candidate.stableId)) {
           result.skipped++;
@@ -257,6 +266,7 @@ export async function runEmailImportForAccount(
             error instanceof Error ? error.message : String(error);
           result.errors.push(`"${candidate.subject}": ${message}`);
           // Not marked done: retried on the next check
+          // (retried on later checks, up to MAX_IMPORT_ATTEMPTS)
           const data = {
             subject: candidate.subject.slice(0, 500),
             sender: candidate.from.slice(0, 500),
@@ -265,11 +275,12 @@ export async function runEmailImportForAccount(
           };
           await prisma.emailImportRecord.upsert({
             where: key,
-            update: data,
+            update: { ...data, attempts: { increment: 1 } },
             create: {
               accountId: account.id,
               messageId: candidate.stableId,
               ...data,
+              attempts: 1,
             },
           });
         }

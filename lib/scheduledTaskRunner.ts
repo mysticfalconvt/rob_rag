@@ -26,10 +26,14 @@ export interface RunTaskResult {
 }
 
 /**
- * Next fire time for a cron expression, plus whether it looks like a one-time
- * task (specific day-of-month AND month, e.g. "0 9 25 7 *").
+ * Next fire time for a cron expression, plus whether it's a one-time task.
+ * `oneTime` (the task's saved flag) wins; for older tasks without one, a
+ * specific day-of-month AND month (e.g. "0 9 25 7 *") counts as one-time.
  */
-export function computeSchedule(schedule: string): {
+export function computeSchedule(
+  schedule: string,
+  oneTime?: boolean | null,
+): {
   nextRun: Date | null;
   isOneTime: boolean;
 } {
@@ -48,6 +52,7 @@ export function computeSchedule(schedule: string): {
       const month = cronParts[3];
       isOneTime = /^\d+$/.test(dayOfMonth) && /^\d+$/.test(month);
     }
+    if (typeof oneTime === "boolean") isOneTime = oneTime;
   } catch (err) {
     console.error(
       `[TaskRunner] Failed to parse cron expression "${schedule}":`,
@@ -71,7 +76,7 @@ export function computeSchedule(schedule: string): {
  * Returns false when another worker already claimed it.
  */
 export async function claimDueTask(task: ScheduledTask): Promise<boolean> {
-  const { nextRun, isOneTime } = computeSchedule(task.schedule);
+  const { nextRun, isOneTime } = computeSchedule(task.schedule, task.oneTime);
 
   const claimed = await prisma.scheduledTask.updateMany({
     where: {
@@ -152,12 +157,37 @@ export async function runScheduledTask(
     },
   });
 
+  // A one-time task is disabled when it's claimed. If its only run failed
+  // (LM Studio down, Matrix still reconnecting after a deploy), arm it again
+  // a few minutes out instead of losing the reminder — up to 3 tries.
+  let retry: { enabled: true; nextRun: Date } | null = null;
+  if (
+    status === "failed" &&
+    trigger === "scheduled" &&
+    computeSchedule(task.schedule, task.oneTime).isOneTime
+  ) {
+    const recentFailures = await prisma.taskExecution.count({
+      where: {
+        taskId: task.id,
+        status: "failed",
+        startedAt: { gte: new Date(Date.now() - 6 * 60 * 60 * 1000) },
+      },
+    });
+    if (recentFailures < ONE_TIME_RETRIES) {
+      retry = { enabled: true, nextRun: new Date(Date.now() + 5 * 60 * 1000) };
+      console.log(
+        `[TaskRunner] One-time task ${task.name} failed; retrying at ${retry.nextRun.toISOString()}`,
+      );
+    }
+  }
+
   await prisma.scheduledTask.update({
     where: { id: task.id },
     data: {
       lastRun: startedAt,
       lastRunStatus: status,
       lastRunError: error,
+      ...(retry ?? {}),
     },
   });
 
@@ -165,6 +195,8 @@ export async function runScheduledTask(
 }
 
 const SIMPLE_REMINDER_PREFIX = "SIMPLE_REMINDER:";
+/** Tries for a one-time task whose run fails (counting the first). */
+const ONE_TIME_RETRIES = 3;
 
 interface TaskOutcome {
   response: string;
