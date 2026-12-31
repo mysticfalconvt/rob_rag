@@ -286,13 +286,26 @@ export async function planPaperlessImport(): Promise<ImportPlan> {
   };
 }
 
+/**
+ * Paperless ids not to import again: already in the library, or imported
+ * once and then deleted here (DeletedImport), e.g. a duplicate removed on
+ * the Duplicates tab.
+ */
 async function importedIds(): Promise<Set<number>> {
-  const rows = await prisma.document.findMany({
-    where: { sourceRef: { startsWith: "paperless:" } },
-    select: { sourceRef: true },
-  });
+  const [rows, deleted] = await Promise.all([
+    prisma.document.findMany({
+      where: { sourceRef: { startsWith: "paperless:" } },
+      select: { sourceRef: true },
+    }),
+    prisma.deletedImport.findMany({
+      where: { sourceRef: { startsWith: "paperless:" } },
+      select: { sourceRef: true },
+    }),
+  ]);
   return new Set(
-    rows.map((r) => Number(r.sourceRef?.slice("paperless:".length))),
+    [...rows, ...deleted].map((r) =>
+      Number(r.sourceRef?.slice("paperless:".length)),
+    ),
   );
 }
 
@@ -325,8 +338,25 @@ export async function runPaperlessImport(
 
   let queue = catalog.documents.filter((d) => !imported.has(d.id));
   if (options.ids?.length) {
+    // Asked for by id: import even if it was deleted here before, unless
+    // it's in the library right now
     const wanted = new Set(options.ids);
-    queue = queue.filter((d) => wanted.has(d.id));
+    const present = new Set(
+      (
+        await prisma.document.findMany({
+          where: {
+            sourceRef: { in: options.ids.map((id) => `paperless:${id}`) },
+          },
+          select: { sourceRef: true },
+        })
+      ).map((r) => Number(r.sourceRef?.slice("paperless:".length))),
+    );
+    queue = catalog.documents.filter(
+      (d) => wanted.has(d.id) && !present.has(d.id),
+    );
+    await prisma.deletedImport.deleteMany({
+      where: { sourceRef: { in: queue.map((d) => `paperless:${d.id}`) } },
+    });
   }
   if (options.limit) queue = queue.slice(0, options.limit);
 

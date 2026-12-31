@@ -579,6 +579,15 @@ model TaskExecution {
 // Document library: real documents stored in object storage (RustFS/S3)
 // ─────────────────────────────────────────────────────────────
 
+/// An imported document someone deleted: automatic imports (Paperless) skip
+/// its source reference so it doesn't come back on the next sync.
+model DeletedImport {
+  sourceRef   String   @id // e.g. "paperless:65"
+  title       String
+  deletedById String?
+  deletedAt   DateTime @default(now())
+}
+
 model Document {
   id               String    @id @default(uuid())
   title            String

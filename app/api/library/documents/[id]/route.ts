@@ -413,13 +413,37 @@ export async function DELETE(req: NextRequest, { params }: Params) {
     data: { duplicateStatus: null, duplicateScore: null },
   });
   await prisma.document.delete({ where: { id } }); // cascades pages, chunks, links
+  // Remember the import source, so the next Paperless sync doesn't bring it back
+  if (doc.sourceRef) {
+    await prisma.deletedImport
+      .upsert({
+        where: { sourceRef: doc.sourceRef },
+        update: {
+          title: doc.title,
+          deletedById: auth.user.id,
+          deletedAt: new Date(),
+        },
+        create: {
+          sourceRef: doc.sourceRef,
+          title: doc.title,
+          deletedById: auth.user.id,
+        },
+      })
+      .catch((error) =>
+        console.error(`[Documents] Could not record deleted import:`, error),
+      );
+  }
   await logActivity({
     userId: auth.user.id,
     action: "document.delete",
     targetType: "document",
     targetId: id,
     summary: `Deleted "${doc.title}"`,
-    metadata: { source: doc.source, visibility: doc.visibility },
+    metadata: {
+      source: doc.source,
+      sourceRef: doc.sourceRef,
+      visibility: doc.visibility,
+    },
     req,
   });
   try {
