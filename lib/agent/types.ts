@@ -89,6 +89,12 @@ export interface RunAgentInput {
    */
   webIntent?: "search" | "research";
 
+  /**
+   * Whether this chat may use the family's own data: "auto" (decided per
+   * message, lib/agent/router.ts), "always", or "never" (general + web only).
+   */
+  dataMode?: import("./router").DataMode;
+
   /** Streaming callback for final-answer tokens. */
   onToken?: (delta: string) => void | Promise<void>;
 
@@ -118,6 +124,8 @@ export interface RunAgentResult {
   conversationId: string | null;
   /** Memory/skill saves the agent proposed (web only); the user confirms. */
   saveProposals: import("../assistant/tools").SaveProposal[];
+  /** Which sources the answer was routed to */
+  route?: import("./router").Route;
 }
 
 /** Shape carried on RunnableConfig.configurable and consumed by tools. */
@@ -130,4 +138,7 @@ export interface AgentToolConfigurable {
   originalQuery: string;
   sourceCollector: SourceCollector;
   saveProposals: import("../assistant/tools").SaveProposal[];
+  conversationId?: string;
+  /** Pages read_webpage may open: links from this conversation and web results */
+  readableUrls?: Set<string>;
 }

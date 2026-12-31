@@ -28,6 +28,8 @@ interface ChatInputProps {
   onToggleSynced: () => void;
   onTogglePaperless: () => void;
   onToggleGoodreadsUser: (userId: string) => void;
+  dataMode: "auto" | "always" | "never";
+  onChangeDataMode: (mode: "auto" | "always" | "never") => void;
   onSaveConversation: () => void;
   onDeleteConversation: () => void;
 }
@@ -50,6 +52,8 @@ export default function ChatInput({
   onToggleSynced,
   onTogglePaperless,
   onToggleGoodreadsUser,
+  dataMode,
+  onChangeDataMode,
   onSaveConversation,
   onDeleteConversation,
 }: ChatInputProps) {
@@ -132,6 +136,8 @@ export default function ChatInput({
         onToggleSynced={onToggleSynced}
         onTogglePaperless={onTogglePaperless}
         onToggleGoodreadsUser={onToggleGoodreadsUser}
+        dataMode={dataMode}
+        onChangeDataMode={onChangeDataMode}
         onSaveConversation={onSaveConversation}
         onDeleteConversation={onDeleteConversation}
       />

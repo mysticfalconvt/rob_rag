@@ -25,6 +25,8 @@ interface Message {
   sources?: Source[];
   /** Live activity trace (tool calls / progress) for assistant messages. */
   steps?: ActivityStep[];
+  /** Which sources the answer used: general | web | personal | mixed */
+  route?: string | null;
 }
 
 export function useChat(
@@ -60,6 +62,7 @@ export function useChat(
                 role: msg.role,
                 content: msg.content,
                 sources,
+                route: msg.route ?? null,
               };
             });
             setMessages(loadedMessages);
@@ -89,6 +92,7 @@ export function useChat(
       | "none"
       | string[],
     documentPath?: string | null,
+    dataMode: "auto" | "always" | "never" = "auto",
   ) => {
     if (!input.trim() || isLoading) return;
 
@@ -104,6 +108,7 @@ export function useChat(
         messages: [...messages, userMessage],
         conversationId: currentConversationId,
         sourceFilter,
+        dataMode,
       };
       if (documentPath) body.documentPath = documentPath;
 
@@ -203,7 +208,7 @@ export function useChat(
           setSaveProposal(ev.draft as SaveProposalDraft);
         } else if (ev.type === "sources") {
           markRunningDone();
-          patchLast({ sources: ev.sources, steps });
+          patchLast({ sources: ev.sources, steps, route: ev.route ?? null });
           if (ev.conversationId && !currentConversationId) {
             setCurrentConversationId(ev.conversationId);
             const params = new URLSearchParams();

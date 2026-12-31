@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { logActivity } from "@/lib/activity";
+import { getActiveConfig } from "@/lib/config";
+import { chatContextBudget } from "@/lib/modelContext";
 import prisma from "@/lib/prisma";
 import { requireAuth, requireAdmin } from "@/lib/session";
 
@@ -16,8 +18,13 @@ export async function GET(req: NextRequest) {
       },
     });
 
+    const autoBudget = await chatContextBudget(
+      0,
+      (await getActiveConfig()).CHAT_MODEL_NAME,
+    ).catch(() => null);
     return NextResponse.json({
-      maxContextTokens: settings?.maxContextTokens ?? 8000,
+      maxContextTokens: settings?.maxContextTokens ?? 0,
+      autoBudget,
       contextStrategy: settings?.contextStrategy ?? "smart",
       slidingWindowSize: settings?.slidingWindowSize ?? 10,
       enableContextSummary: settings?.enableContextSummary ?? true,
@@ -48,10 +55,14 @@ export async function POST(req: NextRequest) {
     // Validate inputs
     if (
       maxContextTokens !== undefined &&
+      maxContextTokens !== 0 &&
       (maxContextTokens < 1000 || maxContextTokens > 50000)
     ) {
       return NextResponse.json(
-        { error: "maxContextTokens must be between 1000 and 50000" },
+        {
+          error:
+            "maxContextTokens must be 0 (automatic) or between 1000 and 50000",
+        },
         { status: 400 },
       );
     }

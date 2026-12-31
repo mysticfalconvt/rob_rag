@@ -39,15 +39,16 @@ const NICHE_GROUPS: NicheGroup[] = [
       /\b(todos?|to-?dos?|to do|chores?|tasks?|assigned|due today|overdue|xp)\b/i,
   },
   {
-    // Writing memories/skills/notes; reading them (recall_memory, use_skill)
-    // stays bound because the prompt lists what's saved.
+    // Writing memories/skills/notes; reading them (search_memories,
+    // use_skill) stays bound because the prompt lists what's saved.
     key: "assistant-writes",
     matches: (n) =>
       n === "save_memory" ||
+      n === "forget_memory" ||
       n === "save_skill" ||
       n === "save_assistant_response",
     keywords:
-      /\b(remember|memor(y|ies|ize)|save|saved|note|notes|skills?|keep in mind|don'?t forget|forget)\b/i,
+      /\b(remember|memor(y|ies|ize)|save|saved|note|notes|skills?|keep in mind|don'?t forget|forget|wrong|not true|no longer)\b/i,
   },
   {
     key: "email",

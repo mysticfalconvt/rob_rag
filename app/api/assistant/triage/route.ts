@@ -1,5 +1,5 @@
 import { type NextRequest, NextResponse } from "next/server";
-import { listMemories, listSkills } from "@/lib/assistant/store";
+import { listSkills } from "@/lib/assistant/store";
 import { triageConversation } from "@/lib/assistant/triage";
 import prisma from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
@@ -51,11 +51,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ decision: "none" });
     }
 
-    const [memories, skills] = await Promise.all([listMemories(), listSkills()]);
-    const known = [
-      ...memories.map((m) => `memory: ${m.name} — ${m.description}`),
-      ...skills.map((s) => `skill: ${s.name} — ${s.description}`),
-    ].join("\n");
+    const skills = await listSkills();
+    const known = skills
+      .map((s) => `skill: ${s.name} — ${s.description}`)
+      .join("\n");
 
     const result = await triageConversation(conversation.messages, known);
     return NextResponse.json(result);

@@ -38,8 +38,8 @@ export function createRagTool(config: RagToolConfig): DynamicStructuredTool {
       `books (Goodreads), their document library (bills, tax forms, scans, letters), and Google Calendar events. ` +
       `Use this tool when the user asks about their personal data, documents, books they've read, ` +
       `calendar events, notes, or any stored information. ` +
-      `Do NOT use this for general knowledge questions you can answer directly (jokes, definitions, math, common facts). ` +
-      `When in doubt about whether the user is asking about personal data, use this tool.`,
+      `Do NOT use this for general knowledge, explanations, advice, current events or anything not specific ` +
+      `to this family (answer those yourself, or use the web tools for current facts).`,
     schema: z.object({
       query: z
         .string()

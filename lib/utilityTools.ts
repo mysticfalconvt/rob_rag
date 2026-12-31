@@ -3,6 +3,8 @@ import { z } from "zod";
 import { createReminderTool, listRemindersTool, cancelReminderTool } from "./tools/reminderTool";
 import { saveAssistantResponseTool } from "./tools/noteTool";
 import { webSearchTool, deepResearchTool, isWebSearchToolAvailable, isDeepResearchToolAvailable } from "./tools/webSearchTool";
+import { readWebpageTool } from "./tools/webReaderTool";
+import { pastConversationsTool } from "./tools/pastConversationsTool";
 import { localISODate, userTimeZone } from "./timezone";
 
 /**
@@ -23,6 +25,8 @@ export function generateUtilityTools(): DynamicStructuredTool[] {
   if (isDeepResearchToolAvailable()) {
     tools.push(deepResearchTool);
   }
+  // Reading a page works without a search backend (links the user sends)
+  tools.push(readWebpageTool, pastConversationsTool);
 
   return tools;
 }

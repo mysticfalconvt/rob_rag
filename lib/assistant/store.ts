@@ -4,16 +4,15 @@ import matter from "gray-matter";
 import { config as appConfig } from "../config";
 
 /**
- * File-backed store for the assistant's "soul" (persona), "skills" (reusable
- * instruction docs the agent can pull in as a tool), and "memory" (durable
- * facts injected into the system prompt).
+ * File-backed store for the assistant's "soul" (persona) and "skills"
+ * (reusable instruction docs the agent can pull in as a tool). Memories about
+ * each person live in the database (lib/memory/store.ts).
  *
  * Everything lives under a dot-folder in the documents volume:
  *
  *   <DOCUMENTS_FOLDER_PATH>/.assistant/
  *     soul.md
  *     skills/<slug>.md   (frontmatter: name, description, whenToUse)
- *     memory/<slug>.md   (frontmatter: name, description, type)
  *
  * The leading dot means the RAG file scanner (`getAllFiles` in lib/files.ts)
  * skips it, so these control files never pollute /files or the vector index.
@@ -23,7 +22,6 @@ const assistantDir = () =>
   path.join(appConfig.DOCUMENTS_FOLDER_PATH, ".assistant");
 const soulPath = () => path.join(assistantDir(), "soul.md");
 const skillsDir = () => path.join(assistantDir(), "skills");
-const memoryDir = () => path.join(assistantDir(), "memory");
 
 /** Shipped default persona used until a soul.md is written. */
 export const DEFAULT_SOUL = `You are a personal AI assistant. You help your user find and reason over
@@ -39,13 +37,6 @@ export interface Skill {
   body: string;
 }
 
-export interface Memory {
-  slug: string;
-  name: string;
-  description: string;
-  type: string;
-  body: string;
-}
 
 /** Sanitize a name into a safe file slug (mirrors lib/tools/noteTool.ts). */
 function slugify(name: string): string {
@@ -59,14 +50,13 @@ function slugify(name: string): string {
 }
 
 // --- tiny mtime-keyed cache -------------------------------------------------
-// Prompt assembly reads soul/skills/memory on every chat turn, so cache the
+// Prompt assembly reads soul/skills on every chat turn, so cache the
 // parsed results and only re-read when the file/dir mtime changes.
 
 type CacheEntry<T> = { mtimeMs: number; value: T };
 const cache = {
   soul: null as CacheEntry<string> | null,
   skills: null as CacheEntry<Skill[]> | null,
-  memory: null as CacheEntry<Memory[]> | null,
 };
 
 async function mtimeOf(p: string): Promise<number> {
@@ -193,70 +183,6 @@ export async function deleteSkill(name: string): Promise<boolean> {
   }
 }
 
-// --- memory -----------------------------------------------------------------
-
-export async function listMemories(): Promise<Memory[]> {
-  const mtimeMs = await mtimeOf(memoryDir());
-  if (cache.memory && cache.memory.mtimeMs === mtimeMs) return cache.memory.value;
-
-  const value = await readMdDir<Memory>(memoryDir(), (slug, data, body) => ({
-    slug,
-    name: typeof data.name === "string" && data.name ? data.name : slug,
-    description: typeof data.description === "string" ? data.description : "",
-    type: typeof data.type === "string" ? data.type : "note",
-    body,
-  }));
-  value.sort((a, b) => a.name.localeCompare(b.name));
-  cache.memory = { mtimeMs, value };
-  return value;
-}
-
-export async function getMemory(name: string): Promise<Memory | null> {
-  const slug = slugify(name);
-  const memories = await listMemories();
-  return (
-    memories.find(
-      (m) => m.slug === slug || m.name.toLowerCase() === name.toLowerCase(),
-    ) ?? null
-  );
-}
-
-export async function saveMemory(input: {
-  name: string;
-  description: string;
-  type?: string;
-  body: string;
-}): Promise<Memory> {
-  await mkdir(memoryDir(), { recursive: true });
-  const slug = slugify(input.name);
-  const type = input.type || "note";
-  const file = matter.stringify(`\n${input.body.trim()}\n`, {
-    name: input.name,
-    description: input.description,
-    type,
-  });
-  await writeFile(path.join(memoryDir(), `${slug}.md`), file, "utf-8");
-  cache.memory = null;
-  return {
-    slug,
-    name: input.name,
-    description: input.description,
-    type,
-    body: input.body.trim(),
-  };
-}
-
-export async function deleteMemory(name: string): Promise<boolean> {
-  const slug = slugify(name);
-  try {
-    await unlink(path.join(memoryDir(), `${slug}.md`));
-    cache.memory = null;
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 // --- prompt-section builders ------------------------------------------------
 
 /** Compact catalog injected into the system prompt so the model knows which
@@ -271,18 +197,6 @@ export function buildSkillsCatalog(skills: Skill[]): string {
     "AVAILABLE SKILLS — reusable instructions you can load. When a task matches " +
     "one, call the use_skill tool with its exact name to read the full instructions, " +
     "then follow them:\n" +
-    lines.join("\n")
-  );
-}
-
-/** Compact memory index injected every turn; full text fetched via recall_memory. */
-export function buildMemoryIndex(memories: Memory[]): string {
-  if (memories.length === 0) return "";
-  const lines = memories.map((m) => `- ${m.name}: ${m.description}`);
-  return (
-    "KNOWN MEMORIES — durable facts you've saved about the user and their world. " +
-    "Take these into account. Call the recall_memory tool with a name to read the " +
-    "full detail when relevant:\n" +
     lines.join("\n")
   );
 }

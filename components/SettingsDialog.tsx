@@ -22,6 +22,8 @@ interface SettingsDialogProps {
   onToggleSynced: () => void;
   onTogglePaperless: () => void;
   onToggleGoodreadsUser: (userId: string) => void;
+  dataMode: "auto" | "always" | "never";
+  onChangeDataMode: (mode: "auto" | "always" | "never") => void;
   onSaveConversation: () => void;
   onDeleteConversation: () => void;
 }
@@ -39,6 +41,8 @@ export default function SettingsDialog({
   onToggleSynced,
   onTogglePaperless,
   onToggleGoodreadsUser,
+  dataMode,
+  onChangeDataMode,
   onSaveConversation,
   onDeleteConversation,
 }: SettingsDialogProps) {
@@ -89,6 +93,36 @@ export default function SettingsDialog({
           </button>
         </div>
         <div className={styles.content}>
+          <div className={styles.section}>
+            <h3>Use my data</h3>
+            <p className={styles.description}>
+              Automatic decides per message: general questions are answered from
+              the model's own knowledge (or the web), questions about your
+              family use your documents, books and calendar.
+            </p>
+            <div className={styles.filterToggles}>
+              {(
+                [
+                  ["auto", "fa-wand-magic-sparkles", "Automatic"],
+                  ["always", "fa-house", "Always"],
+                  ["never", "fa-ban", "Never"],
+                ] as const
+              ).map(([mode, icon, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  className={`${styles.filterToggle} ${dataMode === mode ? styles.active : ""}`}
+                  onClick={() => onChangeDataMode(mode)}
+                >
+                  <i className={`fas ${icon}`}></i>
+                  <span>{label}</span>
+                  <i
+                    className={`fas ${dataMode === mode ? "fa-check-circle" : "fa-circle"}`}
+                  ></i>
+                </button>
+              ))}
+            </div>
+          </div>
           <div className={styles.section}>
             <h3>Source Filters</h3>
             <p className={styles.description}>

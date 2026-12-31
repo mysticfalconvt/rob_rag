@@ -2,8 +2,9 @@ import { HumanMessage } from "@langchain/core/messages";
 import { getFastChatModel } from "../ai";
 
 /**
- * Post-conversation triage: decide whether a conversation produced something
- * worth saving as a durable memory or a reusable skill. Runs on the fast model
+ * Post-conversation triage: decide whether a conversation produced a reusable
+ * skill worth saving. (Memories about the person are picked up automatically
+ * by lib/memory/extract.ts.) Runs on the fast model
  * (same pattern as topic extraction in lib/contextBuilder.ts). The overwhelming
  * majority of conversations should return "none".
  */
@@ -20,13 +21,9 @@ export interface TriageResult {
 }
 
 const TRIAGE_PROMPT = `You review a finished chat between a user and their personal assistant and decide
-whether anything durable is worth saving. Be conservative: MOST conversations are
-one-off and should be saved as NOTHING.
-
-Save a MEMORY only for a lasting, factual detail about the user or their world that
-would help in unrelated future chats (e.g. "the user's boat is a Bayliner 2858",
-"the user's spouse is named Dana"). Do NOT save transient task details, questions,
-or anything already listed in KNOWN ITEMS below.
+whether it produced a reusable skill worth saving. Be conservative: MOST conversations
+are one-off and should be saved as NOTHING. (Facts about the user are remembered
+separately; never suggest saving those.)
 
 Save a SKILL only if the conversation established a reusable, repeatable procedure
 the assistant should follow next time (e.g. "how to format the weekly status report").
@@ -40,7 +37,6 @@ CONVERSATION:
 
 Respond with ONLY a JSON object, no prose. Shape:
 {"decision":"none"}
-or {"decision":"memory","name":"short-name","description":"one line","type":"user|preference|project|reference","body":"the fact in a sentence or two"}
 or {"decision":"skill","name":"Short Name","description":"one line","whenToUse":"when to apply","body":"the full instructions"}`;
 
 export async function triageConversation(
@@ -69,15 +65,6 @@ export async function triageConversation(
     if (!match) return { decision: "none" };
 
     const parsed = JSON.parse(match[0]);
-    if (parsed?.decision === "memory" && parsed.name && parsed.body) {
-      return {
-        decision: "memory",
-        name: String(parsed.name),
-        description: String(parsed.description ?? ""),
-        type: parsed.type ? String(parsed.type) : "note",
-        body: String(parsed.body),
-      };
-    }
     if (parsed?.decision === "skill" && parsed.name && parsed.body) {
       return {
         decision: "skill",

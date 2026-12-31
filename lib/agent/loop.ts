@@ -97,6 +97,18 @@ function toolLabel(name: string, args: any): string {
   if (name.startsWith("search_calendar") || name === "get_upcoming_events")
     return "Checking your calendar";
   if (name === "web_search") return `Searching the web${suffix}`;
+  if (name === "read_webpage") {
+    let host = "";
+    try {
+      host = new URL(String(args?.url ?? "")).hostname.replace(/^www\./, "");
+    } catch {}
+    return host ? `Reading ${host}` : "Reading a web page";
+  }
+  if (name === "search_past_conversations")
+    return `Looking through earlier chats${suffix}`;
+  if (name === "search_memories") return "Checking what I remember";
+  if (name === "save_memory") return "Saving to memory";
+  if (name === "forget_memory") return "Updating memory";
   if (name === "deep_research") return `Researching the web${suffix}`;
   if (name.includes("email")) return "Checking your email";
   if (
