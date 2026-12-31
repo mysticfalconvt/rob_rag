@@ -21,6 +21,8 @@ const SOURCE_DISPLAY: Record<string, { label: string; icon: string }> = {
   synced: { label: "Synced Files", icon: "🔄" },
   web_search: { label: "Web Search", icon: "🌐" },
   web_research: { label: "Deep Research", icon: "🔬" },
+  web_page: { label: "Web Page", icon: "📖" },
+  document_tool: { label: "Documents", icon: "📄" },
 };
 
 export function getSourceDisplayName(source: string): string {

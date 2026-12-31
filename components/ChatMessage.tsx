@@ -103,20 +103,23 @@ export default function ChatMessage({ message }: ChatMessageProps) {
         >
           {message.content}
         </ReactMarkdown>
-        {message.role === "assistant" && message.sources && (
-          <SourceCitation sources={message.sources} />
+        {message.role === "assistant" && (
+          <SourceCitation
+            sources={message.sources ?? []}
+            answer={message.content}
+            badge={
+              message.route && ROUTE_LABELS[message.route] ? (
+                <span
+                  className={styles.routeChip}
+                  title={ROUTE_LABELS[message.route].title}
+                >
+                  <i className={`fas ${ROUTE_LABELS[message.route].icon}`} />{" "}
+                  {ROUTE_LABELS[message.route].label}
+                </span>
+              ) : undefined
+            }
+          />
         )}
-        {message.role === "assistant" &&
-          message.route &&
-          ROUTE_LABELS[message.route] && (
-            <div
-              className={styles.routeChip}
-              title={ROUTE_LABELS[message.route].title}
-            >
-              <i className={`fas ${ROUTE_LABELS[message.route].icon}`} />{" "}
-              {ROUTE_LABELS[message.route].label}
-            </div>
-          )}
       </div>
     </div>
   );
