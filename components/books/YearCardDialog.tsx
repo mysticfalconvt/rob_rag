@@ -12,9 +12,28 @@ interface Reader {
 
 type Format = "square" | "story";
 
+interface YearBook {
+  id: string | null;
+  title: string;
+  author: string;
+  imageUrl: string | null;
+  date: string;
+  reread: boolean;
+  rereadSource: "dates" | "marked" | null;
+}
+
+interface YearList {
+  books: YearBook[];
+  rereads: number;
+  total: number;
+  maxCovers: Record<Format, number>;
+}
+
 /**
  * "Year in books" share card: picks a reader, year and shape, previews the
  * PNG from /api/books/year-card and offers Download and (on phones) Share.
+ * "Edit books" chooses which covers appear and marks re-reads the dates
+ * can't show (a re-read marked here also counts in chat answers).
  */
 export default function YearCardDialog({
   readers,
@@ -39,6 +58,13 @@ export default function YearCardDialog({
   const [canShare, setCanShare] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [list, setList] = useState<YearList | null>(null);
+  /** Covers picked by hand, in order (null: the automatic choice) */
+  const [picks, setPicks] = useState<string[] | null>(null);
+  /** Bumped after an edit so the preview is made again */
+  const [version, setVersion] = useState(() => Date.now());
+  const [editError, setEditError] = useState<string | null>(null);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -71,11 +97,63 @@ export default function YearCardDialog({
       .catch(() => setYears([]));
   }, [reader]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: picks belong to one reader and year
+  useEffect(() => {
+    setPicks(null);
+  }, [reader, year]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refetch after edits too
+  useEffect(() => {
+    if (!reader || !year || !editing) return;
+    fetchJson<YearList>(
+      `/api/books/year-card?user=${encodeURIComponent(reader)}&year=${year}&list=1`,
+    )
+      .then(setList)
+      .catch(() => setList(null));
+  }, [reader, year, editing, version]);
+
+  const maxCovers = list?.maxCovers[format] ?? (format === "story" ? 18 : 14);
+  const autoPicks = (list?.books ?? [])
+    .slice(0, maxCovers)
+    .flatMap((b) => (b.id ? [b.id] : []));
+  const shown = new Set((picks ?? autoPicks).slice(0, maxCovers));
+
+  const togglePick = (id: string) => {
+    const current = picks ?? autoPicks;
+    setPicks(
+      current.includes(id) ? current.filter((p) => p !== id) : [...current, id],
+    );
+  };
+
+  const toggleReread = async (book: YearBook) => {
+    if (!book.id) return;
+    setEditError(null);
+    try {
+      const res = await fetch(`/api/books/${encodeURIComponent(book.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ readBeforeDates: !book.reread }),
+      });
+      if (!res.ok) {
+        throw new Error(
+          res.status === 403
+            ? "Only this reader (or an admin) can mark re-reads"
+            : "Couldn't save",
+        );
+      }
+      setVersion((v) => v + 1);
+    } catch (e) {
+      setEditError(e instanceof Error ? e.message : "Couldn't save");
+    }
+  };
+
   const readerName =
     readers.find((r) => r.id === reader)?.name.split(" ")[0] ?? "reader";
   const src =
     reader && year
-      ? `/api/books/year-card?user=${encodeURIComponent(reader)}&year=${year}&format=${format}`
+      ? `/api/books/year-card?user=${encodeURIComponent(reader)}&year=${year}&format=${format}${
+          picks ? `&books=${picks.slice(0, maxCovers).join(",")}` : ""
+        }&v=${version}`
       : null;
   const fileName = `${readerName.toLowerCase()}-${year}-year-in-books${format === "story" ? "-story" : ""}.png`;
 
@@ -238,6 +316,96 @@ export default function YearCardDialog({
           )}
           {shareError && <span className={docStyles.error}>{shareError}</span>}
         </div>
+        {src && (
+          <button
+            type="button"
+            className={docStyles.buttonGhost}
+            onClick={() => setEditing((e) => !e)}
+            aria-expanded={editing}
+          >
+            <i className={`fas fa-chevron-${editing ? "up" : "down"}`} /> Edit
+            books
+          </button>
+        )}
+        {editing && (
+          <div className={styles.editor}>
+            <p className={docStyles.muted}>
+              Tap a book to put it on the card or take it off ({shown.size} of{" "}
+              {maxCovers} spots used
+              {picks ? ", in the order you picked them" : ""}). Re-reads:{" "}
+              {list?.rereads ?? "…"}. Mark one when Goodreads lost the earlier
+              read.
+            </p>
+            {picks && (
+              <button
+                type="button"
+                className={`${docStyles.button} ${docStyles.small}`}
+                onClick={() => setPicks(null)}
+              >
+                <i className="fas fa-undo" /> Back to automatic picks
+              </button>
+            )}
+            {editError && <p className={docStyles.error}>{editError}</p>}
+            {!list && (
+              <p className={docStyles.muted}>
+                <i className="fas fa-spinner fa-spin" /> Loading books…
+              </p>
+            )}
+            <div className={styles.bookGrid}>
+              {list?.books.map((book) => {
+                const on = !!book.id && shown.has(book.id);
+                return (
+                  <div
+                    key={`${book.id}|${book.title}`}
+                    className={`${styles.book} ${on ? styles.bookOn : ""}`}
+                  >
+                    <button
+                      type="button"
+                      className={styles.bookCover}
+                      onClick={() => book.id && togglePick(book.id)}
+                      aria-pressed={on}
+                      title={on ? "On the card" : "Not on the card"}
+                    >
+                      {book.imageUrl ? (
+                        // biome-ignore lint/performance/noImgElement: external Goodreads cover
+                        <img
+                          src={book.imageUrl}
+                          alt=""
+                          loading="lazy"
+                          referrerPolicy="no-referrer"
+                        />
+                      ) : (
+                        <span>{book.title}</span>
+                      )}
+                      {on && (
+                        <i className={`fas fa-check-circle ${styles.check}`} />
+                      )}
+                    </button>
+                    <div className={styles.bookTitle} title={book.title}>
+                      {book.title}
+                    </div>
+                    <button
+                      type="button"
+                      className={`${docStyles.tagOption} ${book.reread ? docStyles.tagOptionOn : ""}`}
+                      aria-pressed={book.reread}
+                      disabled={book.rereadSource === "dates"}
+                      onClick={() => toggleReread(book)}
+                      title={
+                        book.rereadSource === "dates"
+                          ? "Goodreads has an earlier read of this book"
+                          : book.reread
+                            ? "Marked as a re-read: tap to undo"
+                            : "Mark as a re-read"
+                      }
+                    >
+                      <i className="fas fa-redo" /> Re-read
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
         <p className={docStyles.muted}>
           From Goodreads read dates; dates marked as estimates count too.
         </p>

@@ -16,6 +16,10 @@ export interface SummaryBook {
   dateReadInferred: boolean;
   readDates: string | null;
   imageUrl?: string | null;
+  id?: string;
+  shelves?: string | null;
+  readBeforeDates?: boolean;
+  createdAt?: Date;
 }
 
 export interface SummaryRead {
@@ -26,7 +30,10 @@ export interface SummaryRead {
   date: string; // YYYY-MM-DD
   estimated: boolean;
   reread: boolean;
+  /** Why it counts as a re-read: earlier dates, or marked by hand */
+  rereadSource?: "dates" | "marked" | null;
   imageUrl?: string | null;
+  bookId?: string;
 }
 
 const MONTHS = [
@@ -66,17 +73,65 @@ function finishDates(book: SummaryBook): string[] {
   return [...new Set(dates)].sort();
 }
 
-/** Reads finished between `from` and `to` (inclusive, YYYY-MM-DD) */
+/** Same book across editions: no series, subtitle or punctuation */
+export const bookKey = (title: string, author: string) =>
+  [title, author]
+    .map((s) =>
+      s
+        .toLowerCase()
+        .replace(/\(.*?\)/g, "")
+        .split(/:\s/)[0]
+        .replace(/[^a-z0-9]+/g, " ")
+        .trim(),
+    )
+    .join("|");
+
+const onReadShelf = (book: SummaryBook) =>
+  !!book.shelves && book.shelves.includes('"read"');
+
+/**
+ * Reads finished between `from` and `to` (inclusive, YYYY-MM-DD). A read is
+ * a re-read when the same book has an earlier date, in the same row or in
+ * another edition's row (Goodreads keeps a re-read of a different edition as
+ * a separate book), when another edition is on the read shelf without a
+ * date, or when the book is marked as read before its first date.
+ * readCount is deliberately ignored: the old RSS sync inflated it.
+ */
 export function readsInRange(
   books: SummaryBook[],
   from: string,
   to: string,
 ): SummaryRead[] {
+  const editions = new Map<string, SummaryBook[]>();
+  for (const book of books) {
+    const key = bookKey(book.title, book.author);
+    editions.set(key, [...(editions.get(key) ?? []), book]);
+  }
   const reads: SummaryRead[] = [];
+  const seen = new Set<string>();
   for (const book of books) {
     const dates = finishDates(book);
+    const key = bookKey(book.title, book.author);
+    const others = (editions.get(key) ?? []).filter((b) => b !== book);
     dates.forEach((date, i) => {
       if (date < from || date > to) return;
+      // Two rows for one read (an RSS-era copy and a CSV copy) count once
+      if (seen.has(`${key}|${date}`)) return;
+      seen.add(`${key}|${date}`);
+      const earlier =
+        i > 0 ||
+        others.some((b) => {
+          const d = finishDates(b);
+          if (d.some((x) => x < date)) return true;
+          // A dateless read edition that existed before this read (not a
+          // duplicate row the sync made afterwards)
+          return (
+            !d.length &&
+            onReadShelf(b) &&
+            (!b.createdAt || b.createdAt.toISOString().slice(0, 10) < date)
+          );
+        });
+      const marked = i === 0 && !!book.readBeforeDates;
       reads.push({
         title: book.title.replace(/\s+/g, " ").trim(),
         author: book.author.replace(/\s+/g, " ").trim(),
@@ -84,8 +139,10 @@ export function readsInRange(
         pages: book.pages && book.pages > 0 ? book.pages : null,
         date,
         estimated: book.dateReadInferred && i === dates.length - 1,
-        reread: i > 0,
+        reread: earlier || marked,
+        rereadSource: earlier ? "dates" : marked ? "marked" : null,
         imageUrl: book.imageUrl ?? null,
+        bookId: book.id,
       });
     });
   }
@@ -237,6 +294,9 @@ export async function getReadingSummary(
       dateRead: true,
       dateReadInferred: true,
       readDates: true,
+      shelves: true,
+      readBeforeDates: true,
+      createdAt: true,
     },
   });
   return formatReadingSummary(

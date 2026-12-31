@@ -1,5 +1,10 @@
 import prisma from "./prisma";
-import { readsInRange, type SummaryRead } from "./readingSummary";
+import {
+  bookKey,
+  readsInRange,
+  type SummaryBook,
+  type SummaryRead,
+} from "./readingSummary";
 
 /**
  * Stats for the shareable "year in books" card: one reader, one calendar
@@ -27,6 +32,11 @@ export interface YearCover {
   author: string;
   imageUrl: string | null;
   rating: number | null;
+  /** GoodreadsBook row of this year's read (the one a re-read mark goes on) */
+  id: string | null;
+  date: string;
+  reread: boolean;
+  rereadSource: "dates" | "marked" | null;
 }
 
 export interface YearInBooks {
@@ -45,7 +55,8 @@ export interface YearInBooks {
   longest: { title: string; pages: number } | null;
   /** Books finished per month, January first */
   months: number[];
-  /** Distinct books, favourites first, covers before cover-less ones */
+  /** Distinct books for the mosaic: the reader's picks in their order, or
+   * favourites first with covers before cover-less ones */
   covers: YearCover[];
 }
 
@@ -57,6 +68,7 @@ export function buildYearInBooks(
   reads: SummaryRead[],
   readerName: string,
   year: number,
+  options: { coverIds?: string[] } = {},
 ): YearInBooks {
   const rated = reads.filter((r) => r.rating !== null);
   const months = new Array<number>(12).fill(0);
@@ -82,17 +94,24 @@ export function buildYearInBooks(
   // One cover per book (a re-read shows once), keeping its best rating
   const distinct = new Map<string, SummaryRead>();
   for (const r of reads) {
-    const key = `${r.title.toLowerCase()}|${r.author.toLowerCase()}`;
+    const key = bookKey(r.title, r.author);
     const seen = distinct.get(key);
     if (
       !seen ||
       (r.rating ?? 0) > (seen.rating ?? 0) ||
       (!seen.imageUrl && r.imageUrl)
     ) {
-      distinct.set(key, { ...r, imageUrl: r.imageUrl ?? seen?.imageUrl });
+      distinct.set(key, {
+        ...r,
+        imageUrl: r.imageUrl ?? seen?.imageUrl,
+        reread: r.reread || !!seen?.reread,
+      });
+    } else if (r.reread) {
+      seen.reread = true;
+      seen.rereadSource ??= r.rereadSource;
     }
   }
-  const covers = [...distinct.values()]
+  const ranked = [...distinct.values()]
     .sort(
       (a, b) =>
         Number(!!b.imageUrl) - Number(!!a.imageUrl) ||
@@ -104,7 +123,15 @@ export function buildYearInBooks(
       author: r.author,
       imageUrl: r.imageUrl ?? null,
       rating: r.rating,
+      id: r.bookId ?? null,
+      date: r.date,
+      reread: r.reread,
+      rereadSource: r.rereadSource ?? null,
     }));
+  const byId = new Map(ranked.map((c) => [c.id, c]));
+  const covers = options.coverIds?.length
+    ? options.coverIds.flatMap((id) => byId.get(id) ?? [])
+    : ranked;
 
   return {
     year,
@@ -130,47 +157,46 @@ export function buildYearInBooks(
   };
 }
 
+const BOOK_FIELDS = {
+  id: true,
+  title: true,
+  author: true,
+  userRating: true,
+  pages: true,
+  dateRead: true,
+  dateReadInferred: true,
+  readDates: true,
+  imageUrl: true,
+  shelves: true,
+  readBeforeDates: true,
+  createdAt: true,
+} as const;
+
+const loadBooks = (readerId: string): Promise<SummaryBook[]> =>
+  prisma.goodreadsBook.findMany({
+    where: { userId: readerId },
+    select: BOOK_FIELDS,
+  });
+
 export async function getYearInBooks(
   readerId: string,
   year: number,
+  options: { coverIds?: string[] } = {},
 ): Promise<YearInBooks | null> {
   const reader = await prisma.goodreadsUser.findUnique({
     where: { id: readerId },
     select: { name: true, person: { select: { name: true } } },
   });
   if (!reader) return null;
-  const books = await prisma.goodreadsBook.findMany({
-    where: { userId: readerId },
-    select: {
-      title: true,
-      author: true,
-      userRating: true,
-      pages: true,
-      dateRead: true,
-      dateReadInferred: true,
-      readDates: true,
-      imageUrl: true,
-    },
-  });
+  const books = await loadBooks(readerId);
   const reads = readsInRange(books, `${year}-01-01`, `${year}-12-31`);
   const name = (reader.person?.name ?? reader.name).split(" ")[0];
-  return buildYearInBooks(reads, name, year);
+  return buildYearInBooks(reads, name, year, options);
 }
 
 /** Years (newest first) in which a reader finished at least one book */
 export async function readingYears(readerId: string): Promise<number[]> {
-  const books = await prisma.goodreadsBook.findMany({
-    where: { userId: readerId },
-    select: {
-      title: true,
-      author: true,
-      userRating: true,
-      pages: true,
-      dateRead: true,
-      dateReadInferred: true,
-      readDates: true,
-    },
-  });
+  const books = await loadBooks(readerId);
   const years = new Set(
     readsInRange(books, "0000-01-01", "9999-12-31").map((r) =>
       Number(r.date.slice(0, 4)),

@@ -12,6 +12,9 @@ import type { YearCover, YearInBooks } from "./yearInBooks";
 
 export type CardFormat = "square" | "story";
 
+/** Covers that fit on each card (7×2 square, 6×3 story) */
+export const MAX_COVERS: Record<CardFormat, number> = { square: 14, story: 18 };
+
 const SIZES: Record<CardFormat, { width: number; height: number }> = {
   square: { width: 1080, height: 1080 },
   story: { width: 1080, height: 1920 },
@@ -314,13 +317,13 @@ function facts(stats: YearInBooks) {
   if (stats.topAuthor) {
     list.push({
       label: "Top author",
-      value: `${stats.topAuthor.name} (${stats.topAuthor.count})`,
+      value: stats.topAuthor.name,
     });
   }
   if (stats.busiestMonth) {
     list.push({
       label: "Busiest month",
-      value: `${stats.busiestMonth.name} (${stats.busiestMonth.count})`,
+      value: stats.busiestMonth.name,
     });
   }
   if (stats.longest && showPages(stats)) {
@@ -348,7 +351,7 @@ export async function renderYearCard(
   const pad = story ? 80 : 64;
   const columns = story ? 6 : 7;
   const gap = story ? 16 : 14;
-  const maxCovers = columns * (story ? 3 : 2);
+  const maxCovers = MAX_COVERS[format];
   const coverWidth = Math.floor(
     (width - pad * 2 - gap * (columns - 1)) / columns,
   );
@@ -505,7 +508,8 @@ export async function renderYearCard(
           style: "normal",
         },
       ],
-      headers: { "Cache-Control": "private, max-age=300" },
+      // Never reuse an old image: the numbers change with each sync and edit
+      headers: { "Cache-Control": "no-store" },
     },
   );
 }

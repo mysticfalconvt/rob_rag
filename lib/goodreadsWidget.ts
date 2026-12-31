@@ -597,6 +597,7 @@ export async function estimateReadDatesFromOrder(
       dateRead: true,
       readDates: true,
       readCount: true,
+      createdAt: true,
     },
   });
   const datesOf = (row: (typeof rows)[number]) => {
@@ -659,6 +660,15 @@ export async function estimateReadDatesFromOrder(
       data.dateReadInferred = true;
       data.readDates = JSON.stringify(next);
       data.readCount = Math.max(target.readCount, next.length);
+      // Already on the read shelf without a date since the CSV import: that
+      // was an earlier, undated read, so this one is a re-read
+      if (
+        !dates.length &&
+        shelves.includes("read") &&
+        target.createdAt < WIDGET_ERA_START
+      ) {
+        data.readBeforeDates = true;
+      }
       estimated++;
     }
     if (Object.keys(data).length) {
