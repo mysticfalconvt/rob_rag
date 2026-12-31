@@ -23,6 +23,12 @@
   gap: 0.85rem;
 }
 
+/* The dialog scrolls; its sections must keep their full height instead of
+   shrinking (a shrunken preview let the story image spill over the rest) */
+.dialog > * {
+  flex-shrink: 0;
+}
+
 .head {
   display: flex;
   align-items: center;
@@ -76,6 +82,14 @@
   width: auto;
   max-width: 100%;
   max-height: 62vh;
+}
+
+/* While editing, keep the preview small so the book list has room and the
+   card stays in view as books are picked */
+.previewEditing img {
+  width: auto;
+  max-width: 100%;
+  max-height: 38vh;
 }
 
 .hidden {

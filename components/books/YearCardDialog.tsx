@@ -264,7 +264,7 @@ export default function YearCardDialog({
         </div>
 
         <div
-          className={`${styles.preview} ${format === "story" ? styles.previewStory : ""}`}
+          className={`${styles.preview} ${format === "story" ? styles.previewStory : ""} ${editing ? styles.previewEditing : ""}`}
         >
           {years && years.length === 0 && (
             <p className={docStyles.muted}>
