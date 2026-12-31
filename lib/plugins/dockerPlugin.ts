@@ -14,6 +14,7 @@ import {
 } from "../dataSourceRegistry";
 import { SearchResult } from "../retrieval";
 import prisma from "../prisma";
+import { formatLocal } from "../timezone";
 
 interface PortainerConfig {
   url: string;
@@ -275,7 +276,7 @@ export class DockerPlugin implements DataSourcePlugin {
 
     // State
     result += `**State:** ${state.Status || "unknown"}`;
-    if (state.StartedAt) result += ` (started: ${new Date(state.StartedAt).toLocaleString()})`;
+    if (state.StartedAt) result += ` (started: ${formatLocal(state.StartedAt)})`;
     result += "\n";
 
     // Image

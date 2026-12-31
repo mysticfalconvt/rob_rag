@@ -16,6 +16,7 @@ import { SearchResult } from "../retrieval";
 import prisma from "../prisma";
 import { createEmailProvider, checkPermission } from "../email";
 import { EmailAccountData, EmailMessage, EmailPermission } from "../email/types";
+import { formatLocal } from "../timezone";
 
 export class EmailPlugin implements DataSourcePlugin {
   name = "email";
@@ -199,17 +200,20 @@ export class EmailPlugin implements DataSourcePlugin {
     const accountTag = msg.accountLabel || msg.accountEmail;
     let entry = `${index}. **${msg.subject}**`;
     entry += `\n   From: ${msg.from}`;
-    entry += `\n   Date: ${msg.date.toLocaleString("en-US", {
-      weekday: "short", month: "short", day: "numeric", year: "numeric",
-      hour: "numeric", minute: "2-digit", hour12: true,
-    })}`;
+    entry += `\n   Date: ${formatLocal(msg.date)}`;
     entry += `\n   Account: ${accountTag}`;
     entry += `\n   ID: ${msg.id}`;
     if (!msg.isRead) entry += ` [UNREAD]`;
     if (msg.hasAttachments) entry += ` [ATTACHMENT]`;
 
     if (detailed && msg.body) {
-      const bodyPreview = msg.body.length > 500 ? msg.body.substring(0, 500) + "..." : msg.body;
+      // Reading one email should give the whole message; only cap runaway
+      // bodies (newsletters, long threads) so they don't swamp the context.
+      const MAX_BODY = 8000;
+      const bodyPreview =
+        msg.body.length > MAX_BODY
+          ? `${msg.body.substring(0, MAX_BODY)}\n… (${msg.body.length - MAX_BODY} more characters not shown)`
+          : msg.body;
       entry += `\n   Body:\n${bodyPreview}`;
     } else if (msg.snippet) {
       entry += `\n   Preview: ${msg.snippet}`;

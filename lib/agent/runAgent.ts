@@ -6,9 +6,19 @@ import {
 } from "@langchain/core/messages";
 import type { DynamicStructuredTool } from "@langchain/core/tools";
 import { estimateMessageTokens, getChatModel, getFastChatModel } from "../ai";
+import {
+  buildMemoryIndex,
+  buildSkillsCatalog,
+  listMemories,
+  listSkills,
+  readSoul,
+} from "../assistant/store";
+import { generateAssistantTools, type SaveProposal } from "../assistant/tools";
 import { buildUserContext, updateConversationTopics } from "../contextBuilder";
-import { getHouseholdContext } from "../documents/household";
+import type { SummaryCache } from "../contextWindow";
 import { manageContext } from "../contextWindow";
+import { getHouseholdContext } from "../documents/household";
+import { isDocumentScope, resolveDocumentScope } from "../documents/scope";
 import { LLMRequestTracker } from "../llmTracking";
 import prisma from "../prisma";
 import { getPrompts, interpolatePrompt } from "../prompts";
@@ -17,30 +27,27 @@ import { generateToolsForConfiguredPlugins } from "../toolGenerator";
 import { createRagTool } from "../tools/ragTool";
 import { generateUtilityTools } from "../utilityTools";
 import { runAsViewer } from "../viewer";
-import { generateAssistantTools, type SaveProposal } from "../assistant/tools";
-import {
-  buildMemoryIndex,
-  buildSkillsCatalog,
-  listMemories,
-  listSkills,
-  readSoul,
-} from "../assistant/store";
 import {
   filterToolsByCapabilities,
   ragSourceFilterForCapabilities,
 } from "./capabilities";
-import { runToolLoop } from "./loop";
-import { applyChannelToolPolicy } from "./toolPolicy";
+import { runToolLoop, type ToolTraceEntry } from "./loop";
 import {
   createAssistantMessage,
+  loadContextSummary,
+  loadPreviousToolNotes,
   resolveConversation,
+  saveContextSummary,
+  saveToolNotes,
   saveUserMessage,
   touchConversation,
   updateAssistantMessage,
 } from "./persistence";
 import { SourceCollector } from "./sourceCollector";
 import { buildSystemPrompt } from "./systemPrompt";
-import type { RunAgentInput, RunAgentResult } from "./types";
+import { applyChannelToolPolicy } from "./toolPolicy";
+import { selectToolsForTurn } from "./toolSelection";
+import type { AgentSource, RunAgentInput, RunAgentResult } from "./types";
 
 const REMINDER_TOOL_NAMES = [
   "create_reminder",
@@ -164,6 +171,7 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
   const sourceCollector = new SourceCollector();
   const saveProposals: SaveProposal[] = [];
   let tools: DynamicStructuredTool[] = [];
+  let heldBackTools: DynamicStructuredTool[] = [];
 
   // Scope RAG document sources to the user's permitted sources. "none" from the
   // caller (RAG explicitly off) always wins; otherwise capabilities may narrow
@@ -174,6 +182,15 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
     if (capFilter === "none") effectiveSourceFilter = "none";
     else if (Array.isArray(capFilter)) effectiveSourceFilter = capFilter;
   }
+
+  // "Chat about these documents": resolve the scope once for this turn.
+  // (Not for someone whose access excludes the document library.)
+  const scope =
+    typeof documentPath === "string" &&
+    isDocumentScope(documentPath.trim()) &&
+    (!allowedCaps || allowedCaps.has("paperless"))
+      ? await resolveDocumentScope(documentPath.trim())
+      : null;
 
   if (!disableTools) {
     const [pluginTools, utilityTools] = [
@@ -187,7 +204,10 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
             sourceFilter: effectiveSourceFilter,
             sourceCount: sourceCount || 35,
             documentPath:
-              typeof documentPath === "string" ? documentPath.trim() : null,
+              typeof documentPath === "string" && !scope
+                ? documentPath.trim()
+                : null,
+            scopePaths: scope ? scope.paths : null,
             userName: userProfile.userName,
             userBio: userProfile.userBio,
             isFirstMessage,
@@ -220,6 +240,19 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
     // Channel policy: no memory/skill writes or email changes from Matrix or
     // scheduled runs; in web chat they need the user's confirmation.
     tools = applyChannelToolPolicy(tools, channel);
+
+    // Keep niche tool groups (GitHub, Docker, todos, email) out of the prompt
+    // unless the recent conversation is about them. Scheduled runs (skills,
+    // digests) keep everything.
+    if (channel !== "scheduled") {
+      const recentText = [
+        ...history.slice(-4).map((m) => m.content),
+        query,
+      ].join("\n");
+      const picked = selectToolsForTurn(tools, recentText);
+      tools = picked.bound;
+      heldBackTools = picked.heldBack;
+    }
   }
 
   // 5. System prompt (single canonical builder).
@@ -230,11 +263,13 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
     .filter(Boolean)
     .join("\n");
   const toolNames = tools.map((t) => t.name);
+  const allToolNames = [...toolNames, ...heldBackTools.map((t) => t.name)];
   const systemPrompt = buildSystemPrompt({
     basePrompt: prompts.noSourcesSystemPrompt,
     userContext: userContextString,
     channel,
     toolNames,
+    capabilityToolNames: allToolNames,
     isScheduled: channel === "scheduled",
     matrixFormattingPrompt: prompts.matrixFormattingPrompt,
     webIntent,
@@ -255,18 +290,43 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
     | "token"
     | "smart";
   const windowSize = contextSettings?.slidingWindowSize ?? 10;
-  const { messages: managedMessages, summary } = await manageContext(
+  const savedSummary = await loadContextSummary(convId);
+  const {
+    messages: managedMessages,
+    summary,
+    summaryCache,
+  } = await manageContext(
     attributedHistory,
     systemPrompt,
     maxTokens,
     strategy,
     windowSize,
+    savedSummary,
   );
+  if (summaryCache && summaryCache !== savedSummary) {
+    saveContextSummary(convId, summaryCache).catch((err) =>
+      console.error("[runAgent] saving context summary failed:", err),
+    );
+  }
+
+  // What the tools returned on the previous reply, so a follow-up ("open the
+  // second one", "how much was that bill?") can use those ids and numbers
+  // instead of searching again.
+  const previousToolNotes =
+    !isFirstMessage && tools.length > 0
+      ? await loadPreviousToolNotes(convId, userMessage.id)
+      : null;
 
   // 7. Build the LangChain message list.
   const langchainMessages: BaseMessage[] = [new SystemMessage(systemPrompt)];
-  // Single-document chat ("Chat about this document")
-  if (typeof documentPath === "string" && documentPath.trim()) {
+  if (scope) {
+    langchainMessages.push(
+      new SystemMessage(
+        `The user is asking about a set of documents: ${scope.label} (${scope.count} document${scope.count === 1 ? "" : "s"}). Answer from these documents only. search_knowledge_base searches just their text; get_document reads one in full by id; document_totals and search_documents can add up or filter them further (use filters that match this set). Say so if they don't contain the answer.\n\nThe documents (newest first):\n${scope.listing || "(none — tell the user the filter matches no documents)"}`,
+      ),
+    );
+  } else if (typeof documentPath === "string" && documentPath.trim()) {
+    // Single-document chat ("Chat about this document")
     langchainMessages.push(
       new SystemMessage(
         "The user is asking about one specific document. Before answering, call the knowledge-base search tool to read it (searches are limited to that document), and answer from its contents. Say so if the document doesn't contain the answer.",
@@ -276,6 +336,13 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
   if (summary) {
     langchainMessages.push(
       new SystemMessage(`Previous conversation summary:\n${summary}`),
+    );
+  }
+  if (previousToolNotes) {
+    langchainMessages.push(
+      new SystemMessage(
+        `Tool results behind your previous reply (use them for follow-up questions; call a tool again only if you need more):\n${previousToolNotes}`,
+      ),
     );
   }
   langchainMessages.push(
@@ -308,10 +375,12 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
   const model = await getChatModel();
   const streamStart = Date.now();
   let finalText = "";
+  let toolTrace: ToolTraceEntry[] = [];
   try {
     const result = await runToolLoop({
       model,
       tools,
+      heldBackTools,
       messages: langchainMessages,
       toolConfig: {
         configurable: {
@@ -330,6 +399,7 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
       onEvent,
     });
     finalText = result.finalText;
+    toolTrace = result.toolTrace;
   } catch (error) {
     console.error("[runAgent] tool loop error:", error);
     // Persist whatever we streamed before failing.
@@ -343,6 +413,16 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
   // 10. Post-processing: final save, sources, title, topics, tracking.
   await updateAssistantMessage(assistantMessage.id, finalText);
   await touchConversation(convId).catch(() => {});
+  if (toolTrace.length > 0) {
+    saveToolNotes(assistantMessage.id, toolTrace).catch((err) =>
+      console.error("[runAgent] saving tool notes failed:", err),
+    );
+  }
+
+  // Library documents the document tools returned become citations too.
+  for (const s of await documentSourcesFromTrace(toolTrace, finalText)) {
+    sourceCollector.addSource(s);
+  }
 
   // Title generation on the first web message only.
   if (isFirstMessage && channel === "web") {
@@ -407,22 +487,46 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
     .catch((err) => console.error("[runAgent] tracker save failed:", err));
 
   // Source attribution: figure out which sources the answer actually used.
-  let sources = sourceCollector.getAll();
-  if (finalText && sources.length > 0) {
+  // Web and document-tool citations are decided directly; only knowledge-base
+  // chunks go through the (embedding-based) analysis, and only the best few,
+  // since each chunk costs an embedding call.
+  const MAX_ANALYZED = 15;
+  const collected = sourceCollector.getAll();
+  const isWeb = (s: AgentSource) =>
+    s.source === "web_search" || s.source === "web_research";
+  const docToolSources = collected
+    .filter((s) => s.source === "document_tool")
+    .map((s) => ({ ...s, source: "document", isReferenced: s.score >= 1 }));
+  // Always surface web sources as citations: if the agent searched the web to
+  // answer, the user should see where the data came from. (Embedding-based
+  // relevance is unreliable for short web snippets vs a synthesized answer.)
+  const webSources = collected
+    .filter(isWeb)
+    .map((s) => ({ ...s, isReferenced: true }));
+  const ragSources = collected
+    .filter((s) => !isWeb(s) && s.source !== "document_tool")
+    .sort((a, b) => b.score - a.score);
+  let analyzed: AgentSource[] = ragSources;
+  if (finalText && ragSources.length > 0) {
     try {
-      sources = await analyzeReferencedSources(finalText, sources);
+      analyzed = [
+        ...(await analyzeReferencedSources(
+          finalText,
+          ragSources.slice(0, MAX_ANALYZED),
+        )),
+        ...ragSources
+          .slice(MAX_ANALYZED)
+          .map((s) => ({ ...s, isReferenced: false })),
+      ];
     } catch (error) {
       console.error("[runAgent] source analysis failed:", error);
     }
-    // Always surface web sources as citations: if the agent searched the web to
-    // answer, the user should see where the data came from. (Embedding-based
-    // relevance is unreliable for short web snippets vs a synthesized answer.)
-    sources = sources.map((s) =>
-      s.source === "web_search" || s.source === "web_research"
-        ? { ...s, isReferenced: true }
-        : s,
-    );
   }
+  const sources: AgentSource[] = [
+    ...docToolSources,
+    ...analyzed,
+    ...webSources,
+  ];
   await updateAssistantMessage(assistantMessage.id, finalText, sources).catch(
     () => {},
   );
@@ -433,4 +537,56 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
     conversationId: convId,
     saveProposals: channel === "web" ? saveProposals : [],
   };
+}
+
+const DOC_ID =
+  /(?:id: |\/documents\/)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/g;
+const DOCUMENT_TOOLS = new Set([
+  "search_documents",
+  "get_document",
+  "document_totals",
+  "list_person_documents",
+  "tax_checklist",
+]);
+
+/**
+ * Citations for library documents found by the document tools. A document
+ * counts as referenced when it was opened with get_document or its title
+ * shows up in the answer (score 1); the rest are listed as also-found.
+ */
+async function documentSourcesFromTrace(
+  trace: ToolTraceEntry[],
+  answer: string,
+) {
+  const opened = new Set<string>();
+  const found = new Set<string>();
+  for (const t of trace) {
+    if (!t.ok || !DOCUMENT_TOOLS.has(t.tool)) continue;
+    if (t.tool === "get_document") {
+      const id = String((t.args as any)?.documentId ?? "").trim();
+      if (id) opened.add(id);
+    }
+    for (const m of t.result.matchAll(DOC_ID)) found.add(m[1]);
+  }
+  const ids = [...new Set([...opened, ...found])].slice(0, 40);
+  if (ids.length === 0) return [];
+  const docs = await prisma.document.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, title: true, summary: true },
+  });
+  const lowerAnswer = answer.toLowerCase();
+  return docs
+    .map((d) => {
+      const mentioned =
+        d.title.length >= 4 && lowerAnswer.includes(d.title.toLowerCase());
+      return {
+        fileName: d.title,
+        filePath: `document://${d.id}`,
+        chunk: d.summary || d.title,
+        score: opened.has(d.id) || mentioned ? 1 : 0.5,
+        source: "document_tool",
+      };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 12);
 }

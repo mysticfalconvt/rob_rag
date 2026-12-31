@@ -275,18 +275,25 @@ export function createGmailProvider(account: EmailAccountData): EmailProvider {
       const gmail = await getGmailClient(account);
       const q = buildGmailImportQuery(query);
       const limit = query.limit || 50;
+      const MAX_SCANNED = 2000;
       const ids: string[] = [];
+      let scanned = 0;
       let pageToken: string | undefined;
       do {
         const res = await gmail.users.messages.list({
           userId: "me",
           q,
-          maxResults: Math.min(100, limit - ids.length),
+          maxResults: 100,
           pageToken,
         });
-        for (const m of res.data.messages || []) if (m.id) ids.push(m.id);
+        for (const m of res.data.messages || []) {
+          scanned++;
+          // Gmail ids are the stable ids; skip handled ones before counting
+          if (!m.id || query.isKnown?.(m.id)) continue;
+          if (ids.length < limit) ids.push(m.id);
+        }
         pageToken = res.data.nextPageToken || undefined;
-      } while (pageToken && ids.length < limit);
+      } while (pageToken && ids.length < limit && scanned < MAX_SCANNED);
 
       const out: EmailImportCandidate[] = [];
       for (const id of ids) {

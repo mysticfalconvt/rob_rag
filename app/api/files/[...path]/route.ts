@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import { type NextRequest, NextResponse } from "next/server";
 import { readFileContent } from "@/lib/files";
+import { eventTimeLines } from "@/lib/googleCalendar";
 import { resolveInsideDocumentsRoot } from "@/lib/pathSafety";
 import prisma from "@/lib/prisma";
 import { requireAuth } from "@/lib/session";
@@ -70,9 +71,9 @@ export async function GET(
 
 **Calendar:** ${event.calendarName || "Unknown"}
 
-**Start:** ${event.startTime.toLocaleString()}
-
-**End:** ${event.endTime.toLocaleString()}
+${eventTimeLines(event.startTime, event.endTime)
+  .replace(/^(\w+):/gm, "**$1:**")
+  .replace(/\n/g, "\n\n")}
 
 ${event.location ? `**Location:** ${event.location}\n` : ""}
 ${attendeeList.length > 0 ? `**Attendees:** ${attendeeList.join(", ")}\n` : ""}

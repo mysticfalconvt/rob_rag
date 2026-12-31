@@ -14,6 +14,7 @@ import type {
 } from "../dataSourceRegistry";
 import prisma from "../prisma";
 import type { SearchResult } from "../retrieval";
+import { formatLocal } from "../timezone";
 
 const DEFAULT_BASE_URL = "https://todo.rboskind.com";
 
@@ -208,7 +209,7 @@ export class TodoPlugin implements DataSourcePlugin {
   private fmtDate(value: any): string {
     if (!value) return "";
     const d = new Date(value);
-    return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleString();
+    return Number.isNaN(d.getTime()) ? String(value) : formatLocal(d);
   }
 
   private async executeToday(

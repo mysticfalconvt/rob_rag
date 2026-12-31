@@ -1,3 +1,4 @@
+import { currentDateTimeLine } from "../timezone";
 import type { Channel } from "./types";
 
 /**
@@ -22,24 +23,50 @@ export function buildToolGuidance(toolNames: string[]): string {
   const hasAny = (pred: (n: string) => boolean) => toolNames.some(pred);
 
   let guidance =
-    "You have access to tools. For general knowledge questions (jokes, definitions, math, common facts), " +
-    "answer directly WITHOUT using any tools. " +
-    "For questions about the user's personal data (their books, documents, calendar, files, notes), " +
-    "use the search_knowledge_base tool to find relevant information. " +
-    'To find documents ABOUT a topic (e.g. "my boat", "my Bayliner", "my insurance"), prefer ' +
-    "search_knowledge_base — it does semantic search over document CONTENT and titles. Only use the " +
-    "by-tag / by-correspondent / by-date plugin tools when the user gives an EXACT tag, sender, or date " +
-    "to filter on; those do exact metadata matching and return nothing if the value is only in the title " +
-    "or body. If a metadata search returns no results, fall back to search_knowledge_base. " +
-    'When the user asks "how many" or wants to count items, use the appropriate search tool ' +
-    "and TRUST THE TOOL'S COUNT RESULT. The tools query the FULL database and return ACCURATE counts. " +
-    "You may call tools multiple times and chain them: search, read the result, then search again or " +
-    "use another tool before giving your final answer. When you have enough information, answer directly " +
-    "without calling further tools. " +
-    "Report ONLY facts that came from tool results — never invent identifiers, commit SHAs, dates, PR/issue " +
-    "numbers, names, or counts. If a tool didn't return something the user asked for, say so and offer to " +
-    "fetch it with the right tool rather than guessing.";
+    "You have tools for the household's own data. Answer general-knowledge questions (definitions, math, " +
+    "common facts, jokes) directly without tools. For anything about the family's own documents, books, " +
+    "calendar, files or notes, use a tool rather than guessing. " +
+    "Call several tools in one step when they're independent, and chain them when one result decides the " +
+    "next call. Stop calling tools once you can answer. " +
+    'When a tool reports a count ("ACCURATE COUNT"), trust it: the tools query the full database. ' +
+    "Report only facts that came from tool results; never invent identifiers, dates, amounts, names or " +
+    "counts. If a tool didn't return what was asked, say so and suggest the right lookup.";
 
+  if (has("search_knowledge_base")) {
+    guidance +=
+      " search_knowledge_base does semantic search over everything indexed (document text, books, calendar, " +
+      'notes); use it to find things ABOUT a topic ("my boat", "the roof repair").';
+  }
+  if (
+    hasAny((n) =>
+      [
+        "search_documents",
+        "get_document",
+        "document_totals",
+        "list_person_documents",
+        "tax_checklist",
+      ].includes(n),
+    )
+  ) {
+    guidance +=
+      " For the document library (bills, statements, tax forms, medical and school records): search_documents " +
+      "filters by words, type, tag, sender, person and dates; get_document reads one document's full text by id " +
+      '(use the ids from earlier results); document_totals adds up amounts ("how much did we spend on electric ' +
+      "in 2025\"); list_person_documents lists what's on file for one person and their upcoming due or " +
+      "expiration dates; tax_checklist shows which tax forms are in for a year and which are missing compared " +
+      "with earlier years. Prefer these over search_knowledge_base when the question names a kind of document, " +
+      "a sender, a person, an amount or a date range.";
+  }
+  if (
+    has("get_upcoming_events") ||
+    hasAny((n) => n.startsWith("search_calendar_"))
+  ) {
+    guidance +=
+      " Calendar: get_upcoming_events reads Google Calendar live for today, tomorrow or any upcoming range " +
+      "(pass startDate/endDate as YYYY-MM-DD; endDate is inclusive). For past events, or events with a person, " +
+      "at a place or by title, use search_calendar_events (filters combine; omit endDate for a single day). " +
+      "Times in results are already in the household's time zone.";
+  }
   if (has("goodreads_reading_summary")) {
     guidance +=
       " For what someone read in a year or month, reading stats, favorite books of a period, or a " +
@@ -118,8 +145,12 @@ export function buildSystemPrompt(opts: {
   skillsCatalog?: string;
   /** Compact index of known memories (see lib/assistant/store.ts). */
   memoryIndex?: string;
+  /** Override "now" (tests). */
+  now?: Date;
+  /** Every tool the person may use, including ones not bound this turn. */
+  capabilityToolNames?: string[];
 }): string {
-  let prompt = opts.basePrompt;
+  let prompt = `${opts.basePrompt}\n\n${currentDateTimeLine(opts.now)}`;
 
   // Persona comes first so it colors everything that follows.
   if (opts.soul?.trim()) {
@@ -138,6 +169,14 @@ export function buildSystemPrompt(opts: {
   // capability disclosure. Web renders full markdown so it is skipped there.
   if (opts.channel !== "web" && opts.matrixFormattingPrompt) {
     prompt += `\n\n${opts.matrixFormattingPrompt}`;
+  }
+  if (opts.channel !== "web") {
+    const caps = describeCapabilities(
+      opts.capabilityToolNames ?? opts.toolNames,
+    );
+    if (caps) {
+      prompt += `\n\nIf asked what you can do, describe exactly these (they reflect this person's access): ${caps}. Chat commands: #search <query> (web search), #research <query> (in-depth research), #clear (reset the conversation).`;
+    }
   }
 
   const guidance = buildToolGuidance(opts.toolNames);
@@ -162,4 +201,46 @@ export function buildSystemPrompt(opts: {
   }
 
   return prompt;
+}
+
+/** Plain-language list of what the bound tools let the assistant do. */
+export function describeCapabilities(toolNames: string[]): string {
+  const has = (pred: (n: string) => boolean) => toolNames.some(pred);
+  const parts: string[] = [];
+  if (has((n) => n === "search_knowledge_base"))
+    parts.push("search their notes, files, books and documents");
+  if (has((n) => n === "search_documents" || n === "get_document"))
+    parts.push(
+      "find and read documents in the library (bills, tax forms, records), total up amounts and list upcoming due dates",
+    );
+  if (
+    has((n) => n === "get_upcoming_events" || n.startsWith("search_calendar_"))
+  )
+    parts.push("check the calendar");
+  if (
+    has(
+      (n) =>
+        n.startsWith("search_goodreads_") || n === "goodreads_reading_summary",
+    )
+  )
+    parts.push("answer questions about books read and suggest books");
+  if (has((n) => n.includes("email")))
+    parts.push("search, read and tidy email");
+  if (has((n) => n === "web_search" || n === "deep_research"))
+    parts.push("search the web and do in-depth research");
+  if (has((n) => n === "create_reminder"))
+    parts.push("set, list and cancel reminders");
+  if (has((n) => n.startsWith("weather_"))) parts.push("check the weather");
+  if (has((n) => n.startsWith("todo_")))
+    parts.push("look up family todos and chores");
+  if (has((n) => n.startsWith("github_")))
+    parts.push("check GitHub pull requests and commits");
+  if (
+    has((n) => n.startsWith("list_container") || n.startsWith("get_container"))
+  )
+    parts.push("check Docker containers");
+  if (has((n) => n === "save_memory" || n === "save_assistant_response"))
+    parts.push("remember things and save notes");
+  parts.push("work out dates");
+  return parts.join("; ");
 }

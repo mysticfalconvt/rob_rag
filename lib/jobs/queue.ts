@@ -101,6 +101,9 @@ export async function enqueueJob(
   });
 }
 
+/** Restarts a job may live through before it's treated as the crash cause. */
+const MAX_INTERRUPTIONS = 3;
+
 async function claimJob(workerId: string): Promise<Job | null> {
   const types = [...handlers.keys()];
   if (types.length === 0) return null;
@@ -232,26 +235,45 @@ export function startJobWorker(
 
   // The app runs as a single instance, so any job still marked running at
   // startup was interrupted by a restart or deploy: put it back in the queue
-  // right away instead of waiting for the stale-lock timeout.
+  // right away instead of waiting for the stale-lock timeout. The interrupted
+  // attempt isn't counted against it — but a job that keeps getting cut off
+  // may be what's crashing the server (a huge PDF running it out of memory),
+  // so after MAX_INTERRUPTIONS it's failed instead of looping forever.
   const requeue =
     process.env.JOB_WORKER_REQUEUE_ON_START === "false"
       ? Promise.resolve()
-      : prisma.job
-          .updateMany({
+      : (async () => {
+          const failed = await prisma.job.updateMany({
+            where: {
+              status: "running",
+              interruptions: { gte: MAX_INTERRUPTIONS - 1 },
+            },
+            data: {
+              status: "failed",
+              lockedAt: null,
+              lockedBy: null,
+              interruptions: { increment: 1 },
+              finishedAt: new Date(),
+              lastError: `Stopped: the server restarted while this was running ${MAX_INTERRUPTIONS} times. It may be crashing the server; retry it from the Jobs list if that was just deploys.`,
+            },
+          });
+          const { count } = await prisma.job.updateMany({
             where: { status: "running" },
             data: {
               status: "queued",
               lockedAt: null,
               lockedBy: null,
               attempts: { decrement: 1 },
+              interruptions: { increment: 1 },
               runAfter: new Date(),
             },
-          })
-          .then(({ count }) => {
-            if (count)
-              console.log(`[Jobs] Requeued ${count} interrupted job(s)`);
-          })
-          .catch((e) => console.error("[Jobs] Requeue failed:", e));
+          });
+          if (count) console.log(`[Jobs] Requeued ${count} interrupted job(s)`);
+          if (failed.count)
+            console.warn(
+              `[Jobs] Gave up on ${failed.count} job(s) interrupted ${MAX_INTERRUPTIONS} times`,
+            );
+        })().catch((e) => console.error("[Jobs] Requeue failed:", e));
 
   requeue.then(() => {
     for (let i = 0; i < Math.max(1, concurrency); i++) {

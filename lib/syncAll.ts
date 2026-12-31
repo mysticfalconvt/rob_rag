@@ -1,5 +1,9 @@
 import prisma from "./prisma";
-import { syncCalendarEvents, indexCalendarEvents } from "./googleCalendar";
+import {
+  GoogleAuthError,
+  indexCalendarEvents,
+  syncCalendarEvents,
+} from "./googleCalendar";
 import { cleanupStaleFileIndexes } from "./indexer";
 import { PAPERLESS_IMPORT_JOB } from "./documents/paperlessImport";
 import { EMAIL_IMPORT_JOB } from "./documents/emailImport";
@@ -98,10 +102,16 @@ export async function syncAllDataSources(): Promise<SyncResult> {
   // 1. Sync Google Calendar
   try {
     console.log("[Sync All] Syncing Google Calendar...");
-    await syncCalendarEvents();
+    // Index what did sync even if one calendar failed, then report the failure.
+    const syncError = await syncCalendarEvents().then(
+      () => null,
+      (error: unknown) => error,
+    );
+    if (syncError instanceof GoogleAuthError) throw syncError;
     const indexed = await indexCalendarEvents(true); // Incremental sync
     result.calendar = indexed;
     console.log(`[Sync All] Calendar: ${indexed} events indexed`);
+    if (syncError) throw syncError;
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : "Unknown error";
     console.error("[Sync All] Google Calendar sync failed:", errorMsg);

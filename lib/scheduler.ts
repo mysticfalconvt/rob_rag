@@ -1,5 +1,6 @@
 import prisma from "./prisma";
 import { claimDueTask, runScheduledTask } from "./scheduledTaskRunner";
+import { localISODate, localParts } from "./timezone";
 
 /**
  * Background scheduler for periodic tasks
@@ -90,6 +91,9 @@ class BackgroundScheduler {
       // Library watch folder (every ~10 minutes)
       await this.checkWatchFolder();
 
+      // Email-in document import (hourly)
+      await this.checkEmailImport();
+
       // Activity log retention (once a day)
       await this.checkActivityPrune();
 
@@ -110,6 +114,25 @@ class BackgroundScheduler {
     lastActivityPrune = Date.now();
     const { pruneActivityLog } = await import("./activity");
     await pruneActivityLog();
+    // LLM usage tracking and task run history grow forever otherwise (every
+    // chat step and tool call is a row). Half a year is plenty for the
+    // usage charts and run history.
+    try {
+      const cutoff = new Date(Date.now() - 180 * DAY_MS);
+      const [requests, executions] = await Promise.all([
+        prisma.lLMRequest.deleteMany({ where: { createdAt: { lt: cutoff } } }),
+        prisma.taskExecution.deleteMany({
+          where: { startedAt: { lt: cutoff } },
+        }),
+      ]);
+      if (requests.count || executions.count) {
+        console.log(
+          `[Scheduler] Pruned ${requests.count} old LLM request(s), ${executions.count} task run(s)`,
+        );
+      }
+    } catch (error) {
+      console.error("[Scheduler] Usage history prune failed:", error);
+    }
   }
 
   /**
@@ -140,6 +163,36 @@ class BackgroundScheduler {
   }
 
   /**
+   * Queue the email-in document import about once an hour (it used to run
+   * only with the daily sync). The job's dedupe key prevents doubles.
+   */
+  private async checkEmailImport() {
+    try {
+      const accounts = await prisma.emailAccount.findMany({
+        where: { enabled: true, libraryImportEnabled: true },
+        select: { libraryImportLastRun: true },
+      });
+      if (accounts.length === 0) return;
+      const HOUR_MS = 60 * 60 * 1000;
+      const oldest = Math.min(
+        ...accounts.map((a) => a.libraryImportLastRun?.getTime() ?? 0),
+      );
+      if (Date.now() - oldest < HOUR_MS) return;
+      const { isStorageConfigured } = await import("./storage");
+      if (!isStorageConfigured()) return;
+      const { EMAIL_IMPORT_JOB } = await import("./documents/emailImport");
+      const { enqueueJob } = await import("./jobs/queue");
+      await enqueueJob(
+        EMAIL_IMPORT_JOB,
+        {},
+        { dedupeKey: EMAIL_IMPORT_JOB, maxAttempts: 1 },
+      );
+    } catch (error) {
+      console.error("[Scheduler] Email import check failed:", error);
+    }
+  }
+
+  /**
    * Check if daily sync is due and execute it
    */
   private async checkDailySync() {
@@ -156,28 +209,20 @@ class BackgroundScheduler {
         return; // No sync time configured
       }
 
+      // dailySyncTime is household wall-clock time; the server runs in UTC.
       const now = new Date();
       const [hours, minutes] = settings.dailySyncTime.split(":").map(Number);
-
-      // Create a date for today at the specified time
-      const scheduledTime = new Date(now);
-      scheduledTime.setHours(hours, minutes, 0, 0);
-
-      // If scheduled time hasn't passed today yet, skip
-      if (now < scheduledTime) {
-        return;
+      const local = localParts(now);
+      if (local.hour * 60 + local.minute < hours * 60 + (minutes || 0)) {
+        return; // Scheduled time hasn't come yet today
       }
 
-      // Check if we already ran today
-      if (settings.dailySyncLastRun) {
-        const lastRun = new Date(settings.dailySyncLastRun);
-        const lastRunDay = lastRun.toDateString();
-        const todayDay = now.toDateString();
-
-        // If last run was today, skip
-        if (lastRunDay === todayDay) {
-          return;
-        }
+      // Already ran today (household date)?
+      if (
+        settings.dailySyncLastRun &&
+        localISODate(settings.dailySyncLastRun) === localISODate(now)
+      ) {
+        return;
       }
 
       // Claim the run before starting it, by compare-and-swapping the
@@ -226,6 +271,18 @@ class BackgroundScheduler {
         return;
       }
 
+      // Every task type posts to Matrix. Right after a restart the Matrix
+      // client takes a little while to connect; running now would fail (and
+      // one-time reminders would be spent). Wait for it, but only for the
+      // first few minutes — if Matrix stays down, run anyway so the failure
+      // is recorded and the health check reports it.
+      if (!(await matrixReadyOrGivenUp())) {
+        console.log(
+          `[Scheduler] ${dueTasks.length} due task(s) waiting for Matrix to connect`,
+        );
+        return;
+      }
+
       console.log(`[Scheduler] Found ${dueTasks.length} due tasks`);
 
       // Execute each task
@@ -262,6 +319,23 @@ class BackgroundScheduler {
 
 // Singleton instance
 let lastActivityPrune = 0;
+
+const MATRIX_STARTUP_GRACE_MS = 5 * 60 * 1000;
+
+async function matrixReadyOrGivenUp(): Promise<boolean> {
+  if (process.uptime() * 1000 > MATRIX_STARTUP_GRACE_MS) return true;
+  try {
+    const settings = await prisma.settings.findUnique({
+      where: { id: "singleton" },
+      select: { matrixEnabled: true },
+    });
+    if (!settings?.matrixEnabled) return true;
+    const { matrixClient } = await import("./matrix/client");
+    return matrixClient.isReady();
+  } catch {
+    return true;
+  }
+}
 
 export const backgroundScheduler = new BackgroundScheduler();
 

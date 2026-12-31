@@ -30,6 +30,7 @@ interface ScheduledTask {
   lastRunStatus?: string;
   lastRunError?: string;
   nextRun?: string;
+  oneTime?: boolean | null;
   executions?: TaskExecution[];
 }
 
@@ -269,14 +270,9 @@ export default function ScheduledPage() {
     return remainHrs > 0 ? `in ${diffDays}d ${remainHrs}h` : `in ${diffDays}d`;
   };
 
-  const isOneTimeTask = (schedule: string): boolean => {
-    const cronParts = schedule.trim().split(/\s+/);
-    if (cronParts.length >= 5) {
-      const dayOfMonth = cronParts[2];
-      const month = cronParts[3];
-      return /^\d+$/.test(dayOfMonth) && /^\d+$/.test(month);
-    }
-    return false;
+  const isOneTimeTask = (task: ScheduledTask): boolean => {
+    if (typeof task.oneTime === "boolean") return task.oneTime;
+    return isDatedCron(task.schedule);
   };
 
   if (isLoading) {
@@ -383,7 +379,8 @@ export default function ScheduledPage() {
 
         {tasks.filter(task => {
           // Filter out disabled one-time tasks unless showCompleted is true
-          if (!showCompleted && !task.enabled && isOneTimeTask(task.schedule) && task.lastRun) {
+          // (a one-time task whose run failed stays visible)
+          if (!showCompleted && !task.enabled && isOneTimeTask(task) && task.lastRun && task.lastRunStatus !== "failed") {
             return false; // Hide completed one-time tasks
           }
           return true;
@@ -407,7 +404,7 @@ export default function ScheduledPage() {
             <tbody>
               {tasks.filter(task => {
                 // Filter out disabled one-time tasks unless showCompleted is true
-                if (!showCompleted && !task.enabled && isOneTimeTask(task.schedule) && task.lastRun) {
+                if (!showCompleted && !task.enabled && isOneTimeTask(task) && task.lastRun && task.lastRunStatus !== "failed") {
                   return false; // Hide completed one-time tasks
                 }
                 return true;
@@ -431,11 +428,15 @@ export default function ScheduledPage() {
                   </td>
                   <td style={{ padding: "8px" }}>
                     <div style={{ fontWeight: "500" }}>{task.name}</div>
-                    {isOneTimeTask(task.schedule) && (
+                    {isOneTimeTask(task) ? (
                       <span style={{ fontSize: "0.8em", color: "var(--text-secondary)", fontStyle: "italic" }}>
                         (one-time)
                       </span>
-                    )}
+                    ) : isDatedCron(task.schedule) ? (
+                      <span style={{ fontSize: "0.8em", color: "var(--text-secondary)", fontStyle: "italic" }}>
+                        (yearly)
+                      </span>
+                    ) : null}
                   </td>
                   <td style={{ padding: "8px", fontSize: "0.9em" }}>
                     {taskTypeLabel(task.type)}
@@ -621,6 +622,7 @@ function CreateTaskDialog({
   const [schedule, setSchedule] = useState(task?.schedule || "0 7 * * *");
   const [query, setQuery] = useState(task?.query || "");
   const [matrixRoomId, setMatrixRoomId] = useState(task?.matrixRoomId || "");
+  const [repeatYearly, setRepeatYearly] = useState(task?.oneTime === false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [rooms, setRooms] = useState<MatrixRoom[]>([]);
@@ -659,6 +661,7 @@ function CreateTaskDialog({
         enabled: task ? task.enabled || (!task.matrixRoomId && Boolean(matrixRoomId)) : true,
         query,
         matrixRoomId,
+        ...(isDatedCron(schedule) ? { oneTime: !repeatYearly } : { oneTime: false }),
       };
 
       const url = task ? `/api/scheduled/tasks/${task.id}` : "/api/scheduled/tasks";
@@ -806,6 +809,18 @@ function CreateTaskDialog({
               }}
             />
             <small style={{ color: "var(--text-secondary)" }}>Examples: 0 7 * * * (daily 7am), 0 */4 * * * (every 4 hours)</small>
+            {isDatedCron(schedule) && (
+              <div style={{ marginTop: "6px" }}>
+                <label style={{ color: "var(--text-color)" }}>
+                  <input
+                    type="checkbox"
+                    checked={repeatYearly}
+                    onChange={(e) => setRepeatYearly(e.target.checked)}
+                  />{" "}
+                  Repeat every year (otherwise it runs once and switches off)
+                </label>
+              </div>
+            )}
           </div>
 
           {type === "document_reminders" ? (
@@ -1007,4 +1022,13 @@ function ReminderLeadTimes({
       </small>
     </div>
   );
+}
+
+/** A cron with a fixed day AND month ("0 9 15 4 *"): once, or yearly. */
+function isDatedCron(schedule: string): boolean {
+  const cronParts = schedule.trim().split(/\s+/);
+  if (cronParts.length >= 5) {
+    return /^\d+$/.test(cronParts[2]) && /^\d+$/.test(cronParts[3]);
+  }
+  return false;
 }

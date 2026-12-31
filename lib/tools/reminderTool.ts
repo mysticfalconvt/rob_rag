@@ -5,6 +5,7 @@ import { z } from "zod";
 import { getFastChatModel } from "../ai";
 import { config as appConfig } from "../config";
 import prisma from "../prisma";
+import { computeSchedule } from "../scheduledTaskRunner";
 
 /**
  * Convert a natural-language time expression into a 5-field cron expression using
@@ -269,19 +270,10 @@ You MUST rewrite the user's request into a clean, standalone question or instruc
 - For knowledge retrieval (books, documents, calendar, emails), phrase as a clear search question.
 - For simple tasks, use a short imperative (e.g., "call mom", "take out trash").
 
-Examples of user request → query transformation:
-- User: "At 7:29am check my latest books I am reading in good reads and tell me something about them"
-  → query: "What are my latest books on Goodreads? Tell me something interesting about each one."
-- User: "Remind me Tuesday at 2PM with the events in my calendar for the day"
-  → query: "What are my calendar events for today?"
-- User: "Every morning at 7am, tell me what's on my calendar"
-  → query: "What is on my calendar today?"
-- User: "Remind me tomorrow at 8am to check my email"
-  → query: "check email" (simple task)
-- User: "Every Friday at 5pm to review my week"
-  → query: "What happened this week? Summarize my calendar events and documents."
-- User: "Every weekday at 9am, show me documents added yesterday"
-  → query: "What documents were added to my library yesterday?"`,
+Examples:
+- "At 7:29am tell me about the books I'm reading" → "What are my latest books on Goodreads? Tell me something interesting about each one."
+- "Every morning at 7am, tell me what's on my calendar" → "What is on my calendar today?"
+- "Remind me tomorrow at 8am to check my email" → "check email" (simple task)`,
   schema: z.object({
     time_expression: z
       .string()
@@ -371,6 +363,13 @@ Please try rephrasing, for example:
           query: finalQuery,
           matrixRoomId,
           nextRun,
+          // A dated cron ("0 9 15 4 *") is one-off unless the user asked for
+          // it to repeat ("every year on April 15", "each birthday").
+          oneTime: /\b(every|each|annual(ly)?|yearly|daily|weekly|monthly|weekdays?|weekends?)\b/i.test(
+            time_expression,
+          )
+            ? false
+            : computeSchedule(cron).isOneTime,
           // Recorded so the reminder later runs as its creator, with their
           // capability policy (see resolveScheduledTaskIdentity)
           createdByUserId: (config as any)?.configurable?.userId ?? null,

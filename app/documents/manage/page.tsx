@@ -17,6 +17,11 @@ import {
 import { useAuth } from "@/hooks/useAuth";
 import styles from "../documents.module.css";
 
+/** Wrap a polling callback so it skips ticks while the tab is hidden. */
+const whenVisible = (fn: () => void) => () => {
+  if (document.visibilityState === "visible") fn();
+};
+
 type Person = Vocabulary["people"][number];
 type Correspondent = Vocabulary["correspondents"][number];
 
@@ -452,7 +457,10 @@ function PaperlessSection() {
     plan?.lastRun?.status === "running" || plan?.lastRun?.status === "queued";
   useEffect(() => {
     if (!running) return;
-    const t = setInterval(() => load(false), 5000);
+    const t = setInterval(
+      whenVisible(() => load(false)),
+      5000,
+    );
     return () => clearInterval(t);
   }, [running, load]);
 
@@ -598,7 +606,7 @@ function LegacySection() {
   const busy = running || (plan?.processing ?? 0) > 0;
   useEffect(() => {
     if (!busy) return;
-    const t = setInterval(load, 5000);
+    const t = setInterval(whenVisible(load), 5000);
     return () => clearInterval(t);
   }, [busy, load]);
 
@@ -693,7 +701,7 @@ function DuplicatesSection() {
     data?.lastScan?.status === "running" || data?.lastScan?.status === "queued";
   useEffect(() => {
     if (!scanning) return;
-    const t = setInterval(load, 3000);
+    const t = setInterval(whenVisible(load), 3000);
     return () => clearInterval(t);
   }, [scanning, load]);
 
@@ -865,8 +873,10 @@ function LearningSection() {
   );
 }
 
-function JobsSection() {
+function JobsSection({ isAdmin }: { isAdmin: boolean }) {
   const [data, setData] = useState<JobsResponse | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
     fetchJson<JobsResponse>("/api/library/jobs")
@@ -876,9 +886,26 @@ function JobsSection() {
 
   useEffect(() => {
     load();
-    const t = setInterval(load, 5000);
+    const t = setInterval(whenVisible(load), 5000);
     return () => clearInterval(t);
   }, [load]);
+
+  const act = async (id: string, action: "retry" | "dismiss") => {
+    setBusy(`${id}:${action}`);
+    setError(null);
+    try {
+      await fetchJson(`/api/library/jobs/${id}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  };
 
   if (!data) return null;
   const active = data.jobs.filter(
@@ -897,6 +924,29 @@ function JobsSection() {
         {count("running")} running · {count("queued")} queued ·{" "}
         {count("failed")} failed · {count("done")} done recently
       </p>
+      {isAdmin && failed.length > 0 && (
+        <div
+          style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 8 }}
+        >
+          <button
+            type="button"
+            className={styles.button}
+            disabled={busy !== null}
+            onClick={() => act("all-failed", "retry")}
+          >
+            <i className="fas fa-redo" /> Retry all failed
+          </button>
+          <button
+            type="button"
+            className={styles.buttonGhost}
+            disabled={busy !== null}
+            onClick={() => act("all-failed", "dismiss")}
+          >
+            Dismiss all failed
+          </button>
+        </div>
+      )}
+      {error && <div className={styles.error}>{error}</div>}
       {[...active, ...failed].length > 0 && (
         <table className={styles.table}>
           <thead>
@@ -905,6 +955,7 @@ function JobsSection() {
               <th>Status</th>
               <th>Document</th>
               <th>Error</th>
+              {isAdmin && <th />}
             </tr>
           </thead>
           <tbody>
@@ -930,6 +981,30 @@ function JobsSection() {
                     )}
                   </td>
                   <td className={styles.error}>{j.lastError ?? ""}</td>
+                  {isAdmin && (
+                    <td style={{ whiteSpace: "nowrap" }}>
+                      {j.status === "failed" && (
+                        <>
+                          <button
+                            type="button"
+                            className={styles.buttonGhost}
+                            disabled={busy !== null}
+                            onClick={() => act(j.id, "retry")}
+                          >
+                            Retry
+                          </button>{" "}
+                          <button
+                            type="button"
+                            className={styles.buttonGhost}
+                            disabled={busy !== null}
+                            onClick={() => act(j.id, "dismiss")}
+                          >
+                            Dismiss
+                          </button>
+                        </>
+                      )}
+                    </td>
+                  )}
                 </tr>
               );
             })}
@@ -1357,12 +1432,167 @@ export default function ManageDocumentsPage() {
       <DuplicatesSection />
       {isAdmin && <LearningSection />}
       {isAdmin && <OcrCompareSection />}
-      <JobsSection />
+      <ProblemsSection />
+      <JobsSection isAdmin={isAdmin} />
       {vocab && (
         <CorrespondentsSection
           correspondents={vocab.correspondents}
           onChange={loadVocab}
         />
+      )}
+    </div>
+  );
+}
+
+interface ProblemDoc {
+  id: string;
+  title: string;
+  status: string;
+  statusMessage: string | null;
+  updatedAt: string;
+}
+
+/**
+ * Documents that need another go: processing failed, or it worked but the
+ * automatic tagging didn't (those used to be invisible unless you opened
+ * the document).
+ */
+function ProblemsSection() {
+  const [data, setData] = useState<{
+    failed: ProblemDoc[];
+    metadataFailed: ProblemDoc[];
+  } | null>(null);
+  const [queued, setQueued] = useState<Set<string>>(new Set());
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    fetchJson<{ failed: ProblemDoc[]; metadataFailed: ProblemDoc[] }>(
+      "/api/library/problems",
+    )
+      .then(setData)
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const retry = async (docs: ProblemDoc[], metadataOnly: boolean) => {
+    setError(null);
+    for (const d of docs) {
+      try {
+        await fetchJson(`/api/library/documents/${d.id}/reprocess`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ metadataOnly }),
+        });
+        setQueued((prev) => new Set(prev).add(d.id));
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+        break;
+      }
+    }
+  };
+
+  if (!data || (data.failed.length === 0 && data.metadataFailed.length === 0)) {
+    return null;
+  }
+
+  const list = (docs: ProblemDoc[], metadataOnly: boolean) => (
+    <table className={styles.table}>
+      <tbody>
+        {docs.map((d) => (
+          <tr key={d.id}>
+            <td>
+              <Link href={`/documents/${d.id}`}>{d.title}</Link>
+            </td>
+            <td className={styles.error}>{d.statusMessage ?? ""}</td>
+            <td style={{ whiteSpace: "nowrap" }}>
+              {queued.has(d.id) ? (
+                <span className={styles.muted}>Queued</span>
+              ) : (
+                <button
+                  type="button"
+                  className={styles.buttonGhost}
+                  onClick={() => retry([d], metadataOnly)}
+                >
+                  Retry
+                </button>
+              )}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+
+  return (
+    <div className={styles.panel}>
+      <h2>
+        <i className="fas fa-exclamation-triangle" /> Problems
+      </h2>
+      {error && <div className={styles.error}>{error}</div>}
+      {data.failed.length > 0 && (
+        <>
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: 8,
+              alignItems: "center",
+              margin: "8px 0",
+            }}
+          >
+            <strong>
+              {data.failed.length} document
+              {data.failed.length === 1 ? "" : "s"} failed to process
+            </strong>
+            <button
+              type="button"
+              className={styles.button}
+              onClick={() =>
+                retry(
+                  data.failed.filter((d) => !queued.has(d.id)),
+                  false,
+                )
+              }
+            >
+              <i className="fas fa-redo" /> Retry all
+            </button>
+          </div>
+          {list(data.failed, false)}
+        </>
+      )}
+      {data.metadataFailed.length > 0 && (
+        <>
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              gap: 8,
+              alignItems: "center",
+              margin: "8px 0",
+            }}
+          >
+            <strong>
+              {data.metadataFailed.length} document
+              {data.metadataFailed.length === 1 ? "" : "s"} couldn&apos;t be
+              tagged automatically (text is still searchable)
+            </strong>
+            <button
+              type="button"
+              className={styles.button}
+              onClick={() =>
+                retry(
+                  data.metadataFailed.filter((d) => !queued.has(d.id)),
+                  true,
+                )
+              }
+            >
+              <i className="fas fa-redo" /> Retry tagging
+            </button>
+          </div>
+          {list(data.metadataFailed, true)}
+        </>
       )}
     </div>
   );

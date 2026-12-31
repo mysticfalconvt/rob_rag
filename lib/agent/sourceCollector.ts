@@ -11,6 +11,10 @@ export class SourceCollector {
   private sources: AgentSource[] = [];
   private seen = new Set<string>();
 
+  addSource(source: AgentSource): void {
+    this.add(source);
+  }
+
   private add(source: AgentSource): void {
     const key = `${source.filePath}::${(source.chunk || "").slice(0, 120)}`;
     if (this.seen.has(key)) return;

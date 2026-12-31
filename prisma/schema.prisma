@@ -126,6 +126,8 @@ model Conversation {
   channel        String    @default("web")
   matrixRoomId   String?
   matrixThreadId String?
+  /// Rolling summary of older turns, JSON {summary, count, anchor} (lib/contextWindow.ts)
+  contextSummary String?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   user           AuthUser  @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -143,6 +145,8 @@ model Message {
   content        String
   authorName     String?
   sources        String?
+  /// What the tools returned for this reply, kept for follow-up questions
+  toolNotes      String?
   createdAt      DateTime     @default(now())
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
@@ -531,6 +535,9 @@ model ScheduledTask {
   /// Matrix sender who created the task via the reminder tool; their Matrix
   /// capability policy applies when it runs.
   createdByMatrixUserId String?
+  /// true: run once then disable; false: repeat (a dated cron like "0 9 15 4 *"
+  /// repeats yearly). null: legacy rows, guessed from the cron (dated = once).
+  oneTime               Boolean?
   lastRun               DateTime?
   lastRunStatus         String? // "success", "failed", "skipped"
   lastRunError          String? // Error message if failed
@@ -758,6 +765,7 @@ model EmailImportRecord {
   status      String // done | error | skipped
   documentIds String[] @default([])
   error       String?
+  attempts    Int      @default(0) // Failed tries; given up after MAX_IMPORT_ATTEMPTS
   marked      Boolean  @default(false) // Labeled / moved in the mailbox
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
@@ -775,6 +783,8 @@ model Job {
   status      String    @default("queued") // queued | running | done | failed
   attempts    Int       @default(0)
   maxAttempts Int       @default(3)
+  /// Times a restart cut this job off mid-run (see MAX_INTERRUPTIONS)
+  interruptions Int     @default(0)
   runAfter    DateTime  @default(now())
   dedupeKey   String? // At most one queued/running job per key (enforced in code)
   lockedAt    DateTime?

@@ -296,31 +296,49 @@ export function createZohoProvider(account: EmailAccountData): EmailProvider {
             const box = client.mailbox;
             const uidValidity = box ? String(box.uidValidity) : "";
             const found = (await client.search(criteria, { uid: true })) || [];
-            const uids = found.slice(-limit);
-            if (uids.length === 0) continue;
-            for await (const msg of client.fetch(
-              uids.join(","),
-              { envelope: true, bodyStructure: true, uid: true },
-              { uid: true },
-            )) {
-              const parts = msg.bodyStructure?.childNodes?.length ?? 0;
-              if (query.attachmentsOnly && parts < 2) continue;
-              const env = msg.envelope;
-              const stableId =
-                env?.messageId || `${mailbox}:${uidValidity}:${msg.uid}`;
-              if (seen.has(stableId)) continue;
-              seen.add(stableId);
-              const sender = env?.from?.[0];
-              out.push({
-                id: String(msg.uid),
-                stableId,
-                mailbox,
-                subject: env?.subject || "(no subject)",
-                from: sender
-                  ? `${sender.name || ""} <${sender.address || ""}>`.trim()
-                  : "unknown",
-                date: env?.date ? new Date(env.date) : new Date(),
-              });
+            // Walk back from the newest in pages, skipping messages already
+            // handled, until `limit` new ones are found (or we've looked far
+            // enough back). Taking just the newest `limit` UIDs meant older
+            // unprocessed mail was never reached after a burst of new mail.
+            const PAGE = 100;
+            const MAX_SCANNED = 2000;
+            const startCount = out.length;
+            let end = found.length;
+            while (
+              end > 0 &&
+              found.length - end < MAX_SCANNED &&
+              out.length - startCount < limit
+            ) {
+              const page = found.slice(Math.max(0, end - PAGE), end);
+              end -= page.length;
+              const batch: EmailImportCandidate[] = [];
+              for await (const msg of client.fetch(
+                page.join(","),
+                { envelope: true, bodyStructure: true, uid: true },
+                { uid: true },
+              )) {
+                const parts = msg.bodyStructure?.childNodes?.length ?? 0;
+                if (query.attachmentsOnly && parts < 2) continue;
+                const env = msg.envelope;
+                const stableId =
+                  env?.messageId || `${mailbox}:${uidValidity}:${msg.uid}`;
+                if (seen.has(stableId) || query.isKnown?.(stableId)) continue;
+                seen.add(stableId);
+                const sender = env?.from?.[0];
+                batch.push({
+                  id: String(msg.uid),
+                  stableId,
+                  mailbox,
+                  subject: env?.subject || "(no subject)",
+                  from: sender
+                    ? `${sender.name || ""} <${sender.address || ""}>`.trim()
+                    : "unknown",
+                  date: env?.date ? new Date(env.date) : new Date(),
+                });
+              }
+              // Newest first within the page too
+              batch.sort((a, b) => Number(b.id) - Number(a.id));
+              out.push(...batch.slice(0, limit - (out.length - startCount)));
             }
           } finally {
             lock.release();

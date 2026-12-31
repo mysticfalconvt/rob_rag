@@ -83,7 +83,14 @@ export interface EmailImportQuery {
   excludeLabel?: string | null;
   /** Only messages with attachments */
   attachmentsOnly?: boolean;
+  /** Most new candidates to return per run */
   limit?: number;
+  /**
+   * Messages already handled. Providers skip them while listing, so older
+   * unprocessed mail is still reached once more than `limit` newer messages
+   * have piled up (instead of only ever looking at the newest `limit`).
+   */
+  isKnown?: (stableId: string) => boolean;
 }
 
 export interface EmailImportCandidate {

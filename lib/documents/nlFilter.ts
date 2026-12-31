@@ -1,3 +1,4 @@
+import { localISODate } from "../timezone";
 import {
   matchCorrespondent,
   matchPerson,
@@ -314,7 +315,7 @@ export function buildNlPrompt(
     items.length ? items.map((i) => `- ${i}`).join("\n") : "(none)";
   return `Turn a search for household documents into filters. Answer with JSON only.
 
-Today's date: ${today.toISOString().slice(0, 10)}
+Today's date: ${localISODate(today)}
 
 FIELDS (use null / [] when the search doesn't say)
 - type: one name from DOCUMENT TYPES, only if the search names a kind of document ("bills" -> "bill").

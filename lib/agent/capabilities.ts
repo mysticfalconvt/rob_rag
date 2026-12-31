@@ -11,9 +11,8 @@
  *  - `allowed = null`  -> allow everything (the default when a user has no policy
  *    row). Non-breaking: existing users are unaffected until an owner tightens
  *    them.
- *  - `allowed = Set`   -> only tools whose capability key is in the set are bound.
- *    Tools that belong to NO capability group (harmless date/time utilities) are
- *    always allowed.
+ *  - `allowed = Set`   -> only tools whose capability key is in the set are bound,
+ *    plus the harmless date/time utilities. Tools in no group are denied.
  */
 
 export interface CapabilityGroup {
@@ -63,6 +62,7 @@ export const CAPABILITY_GROUPS: CapabilityGroup[] = [
       "get_document",
       "document_totals",
       "list_person_documents",
+      "tax_checklist",
     ],
     // Includes Paperless documents still waiting to be imported
     ragSources: ["document", "paperless", "custom_ocr"],
@@ -179,18 +179,23 @@ function groupForTool(toolName: string): CapabilityGroup | null {
   return null;
 }
 
+/** Harmless tools every user gets, whatever their capabilities. */
+const ALWAYS_ALLOWED_TOOLS = new Set(["date_math"]);
+
 /**
  * Whether a tool is permitted. `allowed = null` means allow everything.
- * Tools that belong to no capability group (date/time utilities) are always
- * allowed.
+ * The date/time utilities are always allowed. Any other tool that isn't in a
+ * capability group is denied for restricted users, so a newly added tool
+ * can't slip past their limits before it's been put in a group.
  */
 export function isToolAllowed(
   toolName: string,
   allowed: Set<string> | null,
 ): boolean {
   if (!allowed) return true;
+  if (ALWAYS_ALLOWED_TOOLS.has(toolName)) return true;
   const g = groupForTool(toolName);
-  if (!g) return true;
+  if (!g) return false;
   return allowed.has(g.key);
 }
 

@@ -1,6 +1,23 @@
 import { DynamicStructuredTool } from "@langchain/core/tools";
 import { z } from "zod";
 import { dataSourceRegistry, DataSourcePlugin } from "./dataSourceRegistry";
+import { formatDateOnly, formatLocal } from "./timezone";
+
+/** Short "when" label for a result, so even compact lists keep dates. */
+function resultWhen(metadata: Record<string, any>): string {
+  if (metadata.eventStartTime) {
+    return formatLocal(metadata.eventStartTime, {
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  }
+  if (metadata.dateRead) return `read ${formatDateOnly(metadata.dateRead)}`;
+  return "";
+}
 
 /**
  * Generate LangChain tools from all registered plugins
@@ -74,8 +91,12 @@ function generateToolsForPlugin(
             return await plugin.executeTool(toolDef.name, { ...params, userId }, originalQuery);
           }
 
-          // Call the plugin's queryByMetadata method
-          const results = await plugin.queryByMetadata(params);
+          // Call the plugin's queryByMetadata method (with who's asking, for
+          // tools that default to "my" data)
+          const results = await plugin.queryByMetadata({
+            ...params,
+            askingUserId: (config as any)?.configurable?.userId,
+          });
 
           // Format results for LLM
           if (results.length === 0) {
@@ -87,27 +108,32 @@ function generateToolsForPlugin(
           const COMPACT_THRESHOLD = 20;
 
           if (results.length > COMPACT_THRESHOLD) {
-            // Compact format: just count and list of titles
+            // Compact format: one line per result (title, date, place),
+            // capped so a huge range doesn't flood the model's context.
+            const COMPACT_LIMIT = 100;
             const titleList = results
-              .slice(0, 50) // Only show first 50 titles to save tokens
+              .slice(0, COMPACT_LIMIT)
               .map((result, index) => {
-                const metadata = result.metadata;
-                let title = `${index + 1}. ${metadata.fileName || "Unknown"}`;
+                const metadata = result.metadata as Record<string, any>;
+                let title = `${index + 1}. ${metadata.eventTitle || metadata.fileName || "Unknown"}`;
 
                 if (plugin.name === "goodreads" && metadata.bookAuthor) {
                   title += ` by ${metadata.bookAuthor}`;
                 }
+                const when = resultWhen(metadata);
+                if (when) title += ` — ${when}`;
+                if (metadata.eventLocation) title += ` @ ${metadata.eventLocation}`;
 
                 return title;
               })
               .join("\n");
 
             const preview =
-              results.length > 50
-                ? `\n\n(Showing first 50 of ${results.length} results)`
+              results.length > COMPACT_LIMIT
+                ? `\n(Showing the first ${COMPACT_LIMIT} of ${results.length}; narrow the dates or filters to see the rest.)`
                 : "";
 
-            return `ACCURATE DATABASE COUNT: ${results.length} matching results.\n\nSample titles:${preview}\n${titleList}`;
+            return `ACCURATE DATABASE COUNT: ${results.length} matching results.${preview}\n${titleList}`;
           }
 
           // Detailed format for smaller result sets
@@ -125,9 +151,11 @@ function generateToolsForPlugin(
                   entry += ` by ${metadata.bookAuthor}`;
                 }
                 if (metadata.dateRead) {
-                  const date = new Date(metadata.dateRead);
-                  entry += ` (read ${date.toLocaleDateString()})`;
+                  entry += ` (read ${formatDateOnly(metadata.dateRead)})`;
                 }
+              } else if (metadata.eventStartTime) {
+                entry += ` — ${resultWhen(metadata)}`;
+                if (metadata.eventLocation) entry += ` @ ${metadata.eventLocation}`;
               } else if (plugin.name === "files") {
                 if (metadata.fileType) {
                   entry += ` (${metadata.fileType})`;

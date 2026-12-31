@@ -16,7 +16,13 @@ export async function getChatModel(): Promise<ChatOpenAI> {
       baseURL: config.LM_STUDIO_API_URL,
     },
     modelName: activeConfig.CHAT_MODEL_NAME,
-    temperature: 0.7,
+    // Lower temperature: the main model mostly picks tools and fills in their
+    // arguments, where creativity just means malformed calls.
+    temperature: 0.3,
+    // A stuck LM Studio request shouldn't hang a chat (or a Matrix reply) for
+    // minutes: give up on one call after 3 minutes and retry once, not 6 times.
+    timeout: 180_000,
+    maxRetries: 1,
   });
 }
 
@@ -35,6 +41,8 @@ export async function getFastChatModel(): Promise<ChatOpenAI> {
     modelName:
       activeConfig.FAST_CHAT_MODEL_NAME || activeConfig.CHAT_MODEL_NAME,
     temperature: 0.7,
+    timeout: 120_000,
+    maxRetries: 1,
   });
 }
 

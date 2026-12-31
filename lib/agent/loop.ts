@@ -2,6 +2,7 @@ import {
   AIMessage,
   type AIMessageChunk,
   type BaseMessage,
+  HumanMessage,
   ToolMessage,
 } from "@langchain/core/messages";
 import type { DynamicStructuredTool } from "@langchain/core/tools";
@@ -16,6 +17,62 @@ import type { AgentEvent, AgentToolConfigurable } from "./types";
  * The cap guards against runaway loops on models that never stop calling tools.
  */
 const MAX_ITERATIONS = 6;
+
+/**
+ * Longest tool result handed back to the model. Every character is re-read on
+ * each later step, and the local model slows down sharply past a few thousand
+ * tokens, so a runaway result (a huge list, a long document) is cut here.
+ */
+const MAX_TOOL_RESULT_CHARS = 20000;
+
+/** How long one tool may run before we give up on it. */
+const TOOL_TIMEOUT_MS = 90_000;
+const SLOW_TOOL_TIMEOUT_MS: Record<string, number> = {
+  deep_research: 300_000,
+  web_search: 120_000,
+};
+
+/** Compact record of what a tool returned, kept for follow-up questions. */
+export interface ToolTraceEntry {
+  tool: string;
+  args: unknown;
+  result: string;
+  ok: boolean;
+}
+
+function capResult(text: string): string {
+  if (text.length <= MAX_TOOL_RESULT_CHARS) return text;
+  return `${text.slice(0, MAX_TOOL_RESULT_CHARS)}\n… (result cut at ${MAX_TOOL_RESULT_CHARS} of ${text.length} characters; ask for something narrower to see more)`;
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, name: string) {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(new Error(`${name} timed out after ${Math.round(ms / 1000)}s`)),
+      ms,
+    );
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+/** Zod-style validation without importing zod types here. */
+function validateArgs(
+  tool: DynamicStructuredTool,
+  args: unknown,
+): { ok: true; value: any } | { ok: false; error: string } {
+  const schema = (tool as any).schema;
+  if (!schema || typeof schema.safeParse !== "function") {
+    return { ok: true, value: args ?? {} };
+  }
+  const parsed = schema.safeParse(args ?? {});
+  if (parsed.success) return { ok: true, value: parsed.data };
+  const issues = (parsed.error?.issues ?? [])
+    .map((i: any) => `${(i.path ?? []).join(".") || "input"}: ${i.message}`)
+    .join("; ");
+  return { ok: false, error: issues || "invalid arguments" };
+}
 
 /**
  * Turn a tool name + args into a friendly progress label for the web UI.
@@ -51,8 +108,7 @@ function toolLabel(name: string, args: any): string {
   if (name === "create_reminder") return "Setting a reminder";
   if (name === "list_reminders" || name === "cancel_reminder")
     return "Checking your reminders";
-  if (name === "get_current_datetime" || name.startsWith("calculate_date"))
-    return "Checking the date";
+  if (name === "date_math") return "Checking the date";
   if (name === "save_assistant_response") return "Saving a note";
   if (name === "github_recent_commits") return "Checking recent commits";
   if (name === "github_list_repos" || name === "github_repo_activity")
@@ -78,17 +134,26 @@ function toolLabel(name: string, args: any): string {
 export async function runToolLoop(args: {
   model: ChatOpenAI;
   tools: DynamicStructuredTool[];
+  /**
+   * Tools not bound up front (to keep prompts small) but still allowed. If
+   * the model calls one by name, or loads a skill that may need them, they're
+   * bound for the rest of the turn.
+   */
+  heldBackTools?: DynamicStructuredTool[];
   messages: BaseMessage[];
   toolConfig: { configurable: AgentToolConfigurable };
   tracker: LLMRequestTracker;
   onToken?: (delta: string) => void | Promise<void>;
   onEvent?: (event: AgentEvent) => void | Promise<void>;
-}): Promise<{ finalText: string }> {
-  const { model, tools, messages, toolConfig, tracker, onToken, onEvent } =
-    args;
+}): Promise<{ finalText: string; toolTrace: ToolTraceEntry[] }> {
+  const { model, messages, toolConfig, tracker, onToken, onEvent } = args;
+  const heldBack = args.heldBackTools ?? [];
+  let tools = args.tools;
   const modelName =
     (model as any).modelName || (model as any).model || "unknown";
   const convo: BaseMessage[] = [...messages];
+  const toolTrace: ToolTraceEntry[] = [];
+  let nudged = false;
 
   if (tools.length > 0 && onEvent) {
     await onEvent({ type: "status", kind: "thinking", label: "Thinking…" });
@@ -149,123 +214,82 @@ export async function runToolLoop(args: {
       },
     );
 
+    // The model tried to call a tool but the call didn't parse (bad JSON,
+    // unknown format). Tell it what went wrong and let it try again, instead
+    // of returning an empty answer.
+    const invalidCalls = (gathered as any).invalid_tool_calls ?? [];
+    if (toolCalls.length === 0 && invalidCalls.length > 0 && !isLastAllowed) {
+      const detail = invalidCalls
+        .map(
+          (c: any) =>
+            `${c.name ?? "unknown tool"}: ${c.error ?? "arguments were not valid JSON"}`,
+        )
+        .join("; ");
+      // Keep roles alternating (some chat templates insist): the model's
+      // failed turn, then the note.
+      convo.push(
+        new AIMessage(contentText || "(tool call could not be parsed)"),
+      );
+      convo.push(
+        new HumanMessage(
+          `(System note: your last tool call could not be read — ${detail}. Call the tool again with valid JSON arguments, or answer directly.)`,
+        ),
+      );
+      continue;
+    }
+
     // No tool calls -> this turn is the final answer (already streamed live).
     if (toolCalls.length === 0) {
+      const answer = streamedText || contentText;
+      // An empty reply (some local models stop after thinking) gets one nudge.
+      if (!answer.trim() && !nudged && !isLastAllowed) {
+        nudged = true;
+        convo.push(new AIMessage("(no reply)"));
+        convo.push(
+          new HumanMessage(
+            "(System note: your reply was empty. Answer the user's last message now.)",
+          ),
+        );
+        continue;
+      }
       // If content only became available at the end (no live deltas), emit it now.
       if (!streamedText && contentText && onToken) {
         await onToken(contentText);
       }
-      return { finalText: streamedText || contentText };
+      return { finalText: answer, toolTrace };
     }
 
-    // Tool turn: record the assistant's tool-call message, then execute each call
-    // and feed results back as ToolMessages for the next turn.
+    // Tool turn: record the assistant's tool-call message, then execute the
+    // calls (in parallel — they're independent lookups) and feed the results
+    // back as ToolMessages, in the order the model asked for them.
     convo.push(
       new AIMessage({ content: gathered.content ?? "", tool_calls: toolCalls }),
     );
 
-    for (const tc of toolCalls) {
-      const toolCallId = tc.id ?? tc.name;
-      const tool = tools.find((t) => t.name === tc.name);
-      const toolStart = Date.now();
-
-      if (!tool) {
-        convo.push(
-          new ToolMessage({
-            content: `Tool '${tc.name}' is not available.`,
-            tool_call_id: toolCallId,
-            name: tc.name,
-          }),
-        );
-        continue;
-      }
-
-      const label = toolLabel(tc.name, tc.args);
-      if (onEvent) {
-        await onEvent({
-          type: "status",
-          kind: "tool_start",
-          tool: tc.name,
-          label,
-        });
-      }
-
-      try {
-        // NOTE: call `.func` (not `.invoke`) so `toolConfig.configurable`
-        // reaches the tool as its 2nd argument. LangChain's `.invoke(input,
-        // config)` does NOT forward `configurable` to a 2-arg tool function, so
-        // tools that depend on it (web sourceCollector, email/calendar userId,
-        // reminder matrixRoomId, note history) would silently get undefined.
-        // (Cast: `.func`'s declared 2nd param is a CallbackManager, but at
-        // runtime a plain RunnableConfig is delivered as the tool's 2nd arg.)
-        const result = await (
-          tool.func as (input: any, config: any) => Promise<string>
-        )(tc.args, toolConfig);
-        const resultStr =
-          typeof result === "string" ? result : JSON.stringify(result);
-        convo.push(
-          new ToolMessage({
-            content: resultStr,
-            tool_call_id: toolCallId,
-            name: tc.name,
-          }),
-        );
-        await tracker.trackCall("tool_execution", {
-          model: "tool",
-          promptTokens: 0,
-          completionTokens: 0,
-          duration: Date.now() - toolStart,
-          callPayload: JSON.stringify({
-            type: "tool_call",
-            toolName: tc.name,
-            args: tc.args,
-            resultLength: resultStr.length,
-            success: true,
-            response: resultStr.substring(0, 2000),
-          }),
-        });
-        if (onEvent) {
-          await onEvent({
-            type: "status",
-            kind: "tool_end",
-            tool: tc.name,
-            label,
-            ok: true,
-          });
-        }
-      } catch (error) {
-        const errorMsg =
-          error instanceof Error ? error.message : "Unknown error";
-        convo.push(
-          new ToolMessage({
-            content: `Tool '${tc.name}' failed: ${errorMsg}`,
-            tool_call_id: toolCallId,
-            name: tc.name,
-          }),
-        );
-        await tracker.trackCall("tool_execution", {
-          model: "tool",
-          promptTokens: 0,
-          completionTokens: 0,
-          duration: Date.now() - toolStart,
-          callPayload: JSON.stringify({
-            type: "tool_call",
-            toolName: tc.name,
-            args: tc.args,
-            success: false,
-          }),
-          error: errorMsg,
-        });
-        if (onEvent) {
-          await onEvent({
-            type: "status",
-            kind: "tool_end",
-            tool: tc.name,
-            label,
-            ok: false,
-          });
-        }
-      }
+    const callable =
+      tools.length < args.tools.length + heldBack.length
+        ? [...tools, ...heldBack]
+        : tools;
+    const results = await Promise.all(
+      toolCalls.map((tc) =>
+        runOneTool(tc, { tools: callable, toolConfig, tracker, onEvent }),
+      ),
+    );
+    // Bind everything from now on if the model reached for a held-back tool
+    // or loaded a skill (whose steps may use any tool).
+    if (
+      heldBack.length > 0 &&
+      tools !== callable &&
+      toolCalls.some(
+        (tc) =>
+          tc.name === "use_skill" || heldBack.some((t) => t.name === tc.name),
+      )
+    ) {
+      tools = callable;
+    }
+    for (const r of results) {
+      convo.push(r.message);
+      toolTrace.push(r.trace);
     }
   }
 
@@ -280,7 +304,124 @@ export async function runToolLoop(args: {
       if (onToken) await onToken(delta);
     }
   }
-  return { finalText: tail };
+  return { finalText: tail, toolTrace };
+}
+
+/** Execute one tool call; never throws (failures become a ToolMessage). */
+async function runOneTool(
+  tc: { id?: string; name: string; args: any },
+  ctx: {
+    tools: DynamicStructuredTool[];
+    toolConfig: { configurable: AgentToolConfigurable };
+    tracker: LLMRequestTracker;
+    onEvent?: (event: AgentEvent) => void | Promise<void>;
+  },
+): Promise<{ message: ToolMessage; trace: ToolTraceEntry }> {
+  const { tools, toolConfig, tracker, onEvent } = ctx;
+  const toolCallId = tc.id ?? tc.name;
+  const tool = tools.find((t) => t.name === tc.name);
+  const toolStart = Date.now();
+  const reply = (content: string, ok: boolean) => ({
+    message: new ToolMessage({
+      content,
+      tool_call_id: toolCallId,
+      name: tc.name,
+    }),
+    trace: { tool: tc.name, args: tc.args, result: content, ok },
+  });
+
+  if (!tool) {
+    return reply(
+      `Tool '${tc.name}' is not available. Available tools: ${tools.map((t) => t.name).join(", ")}.`,
+      false,
+    );
+  }
+
+  // Validate (and apply defaults) before calling `.func`, which skips
+  // LangChain's own schema check. A bad argument goes back to the model as
+  // a fixable error.
+  const checked = validateArgs(tool, tc.args);
+  if (!checked.ok) {
+    return reply(
+      `Tool '${tc.name}' was called with invalid arguments (${checked.error}). Fix them and call it again.`,
+      false,
+    );
+  }
+
+  const label = toolLabel(tc.name, tc.args);
+  if (onEvent) {
+    await onEvent({ type: "status", kind: "tool_start", tool: tc.name, label });
+  }
+
+  try {
+    // NOTE: call `.func` (not `.invoke`) so `toolConfig.configurable`
+    // reaches the tool as its 2nd argument. LangChain's `.invoke(input,
+    // config)` does NOT forward `configurable` to a 2-arg tool function, so
+    // tools that depend on it (web sourceCollector, email/calendar userId,
+    // reminder matrixRoomId, note history) would silently get undefined.
+    // (Cast: `.func`'s declared 2nd param is a CallbackManager, but at
+    // runtime a plain RunnableConfig is delivered as the tool's 2nd arg.)
+    const result = await withTimeout(
+      (tool.func as (input: any, config: any) => Promise<string>)(
+        checked.value,
+        toolConfig,
+      ),
+      SLOW_TOOL_TIMEOUT_MS[tc.name] ?? TOOL_TIMEOUT_MS,
+      tc.name,
+    );
+    const resultStr = capResult(
+      typeof result === "string" ? result : JSON.stringify(result),
+    );
+    await tracker.trackCall("tool_execution", {
+      model: "tool",
+      promptTokens: 0,
+      completionTokens: 0,
+      duration: Date.now() - toolStart,
+      callPayload: JSON.stringify({
+        type: "tool_call",
+        toolName: tc.name,
+        args: tc.args,
+        resultLength: resultStr.length,
+        success: true,
+        response: resultStr.substring(0, 2000),
+      }),
+    });
+    if (onEvent) {
+      await onEvent({
+        type: "status",
+        kind: "tool_end",
+        tool: tc.name,
+        label,
+        ok: true,
+      });
+    }
+    return reply(resultStr, true);
+  } catch (error) {
+    const errorMsg = error instanceof Error ? error.message : "Unknown error";
+    await tracker.trackCall("tool_execution", {
+      model: "tool",
+      promptTokens: 0,
+      completionTokens: 0,
+      duration: Date.now() - toolStart,
+      callPayload: JSON.stringify({
+        type: "tool_call",
+        toolName: tc.name,
+        args: tc.args,
+        success: false,
+      }),
+      error: errorMsg,
+    });
+    if (onEvent) {
+      await onEvent({
+        type: "status",
+        kind: "tool_end",
+        tool: tc.name,
+        label,
+        ok: false,
+      });
+    }
+    return reply(`Tool '${tc.name}' failed: ${errorMsg}`, false);
+  }
 }
 
 export { MAX_ITERATIONS };

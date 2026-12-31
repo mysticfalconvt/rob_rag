@@ -17,10 +17,24 @@ function ChatPageContent() {
   const searchParams = useSearchParams();
   const conversationId = searchParams.get("conversation");
   const documentPath = searchParams.get("document");
-  const fallbackDocumentName = documentPath
-    ? decodeURIComponent(documentPath).split("/").filter(Boolean).pop() ||
-      "document"
-    : null;
+  // "Chat about these documents": a Documents-page filter, not one file
+  const isScope = Boolean(documentPath?.startsWith("documents?"));
+  const [scopeInfo, setScopeInfo] = useState<{
+    label: string;
+    count: number;
+  } | null>(null);
+  useEffect(() => {
+    if (!isScope || !documentPath) return;
+    fetch(`/api/library/scope?document=${encodeURIComponent(documentPath)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setScopeInfo(d))
+      .catch(() => {});
+  }, [isScope, documentPath]);
+  const fallbackDocumentName =
+    documentPath && !isScope
+      ? decodeURIComponent(documentPath).split("/").filter(Boolean).pop() ||
+        "document"
+      : null;
   // Library documents ("document://<id>"): show the title, link back to it
   const libraryDocumentId = documentPath?.startsWith("document://")
     ? documentPath.slice("document://".length)
@@ -248,8 +262,19 @@ function ChatPageContent() {
       {documentPath && (
         <div className={styles.documentBanner}>
           <span className={styles.documentBannerText}>
-            <i className="fas fa-file-alt"></i> Chatting about:{" "}
-            {libraryDocumentId ? (
+            <i
+              className={`fas ${isScope ? "fa-folder-open" : "fa-file-alt"}`}
+            ></i>{" "}
+            Chatting about:{" "}
+            {isScope ? (
+              <a
+                href={`/documents?${documentPath?.slice("documents?".length) ?? ""}`}
+              >
+                {scopeInfo
+                  ? `${scopeInfo.label} (${scopeInfo.count})`
+                  : "selected documents"}
+              </a>
+            ) : libraryDocumentId ? (
               <a href={`/documents/${libraryDocumentId}`}>
                 {documentDisplayName}
               </a>

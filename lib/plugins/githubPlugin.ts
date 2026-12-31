@@ -14,6 +14,7 @@ import type {
 } from "../dataSourceRegistry";
 import prisma from "../prisma";
 import type { SearchResult } from "../retrieval";
+import { formatLocal } from "../timezone";
 
 const GITHUB_API = "https://api.github.com";
 const USER_AGENT = "rob-rag";
@@ -435,7 +436,7 @@ export class GithubPlugin implements DataSourcePlugin {
       .map((r, i) => {
         const priv = r.private ? "private" : "public";
         const pushed = r.pushed_at
-          ? new Date(r.pushed_at).toLocaleDateString()
+          ? formatLocal(r.pushed_at, { month: "short", day: "numeric", year: "numeric" })
           : "unknown";
         let entry = `${i + 1}. **${r.full_name}** (${priv})`;
         if (r.description) entry += ` — ${r.description}`;
@@ -484,7 +485,7 @@ export class GithubPlugin implements DataSourcePlugin {
         const msg = (c.commit?.message || "").split("\n")[0];
         const author = c.commit?.author?.name || c.author?.login || "unknown";
         const date = c.commit?.author?.date
-          ? new Date(c.commit.author.date).toLocaleString()
+          ? formatLocal(c.commit.author.date)
           : "";
         lastCommitLine = `"${msg}" — ${author}${date ? ` (${date})` : ""}`;
       }
@@ -537,7 +538,7 @@ export class GithubPlugin implements DataSourcePlugin {
         const msg = (c.commit?.message || "").split("\n")[0];
         const author = c.commit?.author?.name || c.author?.login || "unknown";
         const date = c.commit?.author?.date
-          ? new Date(c.commit.author.date).toLocaleString()
+          ? formatLocal(c.commit.author.date)
           : "";
         return `- ${sha} — ${msg} (${author}${date ? `, ${date}` : ""})`;
       })
