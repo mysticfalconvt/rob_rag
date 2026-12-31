@@ -384,24 +384,54 @@ function quadFromMask(
   return { score: union ? inter / union : 0, corners, boundary, coverage };
 }
 
+/** How much colour counts against a pixel being paper. */
+const COLOUR_PENALTY = 1.5;
+/** Shape score (IoU with its quadrilateral) a page outline needs. */
+const GOOD_SHAPE = 0.9;
+
 /**
- * Find the page outline in a small RGB image (3 channels, row-major).
- * Gives a reason instead when there's no convincing page (then leave the
- * photo alone).
+ * Best shape wins, except that a clearly larger outline that is still a clean
+ * quadrilateral beats a smaller one: dark bands across a page (a table
+ * header, a shadow) can cut off a tidy-looking part of it.
  */
-export function findPageOutline(
+function betterOutline(
+  a: { score: number; coverage: number },
+  b: { score: number; coverage: number },
+): boolean {
+  const aGood = a.score >= GOOD_SHAPE;
+  const bGood = b.score >= GOOD_SHAPE;
+  if (aGood && bGood) {
+    if (a.coverage > b.coverage * 1.25) return true;
+    if (b.coverage > a.coverage * 1.25) return false;
+  }
+  return a.score > b.score;
+}
+
+type Quad = {
+  score: number;
+  corners: [Point, Point, Point, Point];
+  boundary: Point[];
+  coverage: number;
+};
+
+/** The page quadrilateral from one way of telling paper from background. */
+function bestQuad(
   rgb: Uint8Array,
   w: number,
   h: number,
-): { outline: PageOutline } | { reason: string } {
+  colourPenalty: number,
+): Quad | { reason: string } {
   const fail = (reason: string) => ({ reason });
   const n = w * h;
+  // How paper-like each pixel is: bright, and with colourPenalty also grey
   const white = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     const r = rgb[i * 3];
     const g = rgb[i * 3 + 1];
     const b = rgb[i * 3 + 2];
-    white[i] = Math.min(r, g, b);
+    const lo = Math.min(r, g, b);
+    const hi = Math.max(r, g, b);
+    white[i] = Math.max(0, Math.round(lo - colourPenalty * (hi - lo)));
   }
   const t = otsuThreshold(white);
   let fgSum = 0;
@@ -434,12 +464,7 @@ export function findPageOutline(
     () => finish(fillHoles(raw, w, h), r),
     () => finish(erode(dilate(raw, w, h, r), w, h, r, true), r),
   ];
-  let best: {
-    score: number;
-    corners: [Point, Point, Point, Point];
-    boundary: Point[];
-    coverage: number;
-  } | null = null;
+  let best: Quad | null = null;
   let lastWhy = "no page";
   for (const make of candidates) {
     const mask = make();
@@ -448,11 +473,34 @@ export function findPageOutline(
       lastWhy = found.why;
       continue;
     }
-    if (!best || found.score > best.score) best = found;
+    if (!best || betterOutline(found, best)) best = found;
   }
   if (!best) return fail(lastWhy);
-  if (best.score < 0.9) return fail(`shape score ${best.score.toFixed(2)}`);
-  const { corners, boundary, coverage } = best;
+  if (best.score < GOOD_SHAPE)
+    return fail(`shape score ${best.score.toFixed(2)}`);
+  return best;
+}
+
+/**
+ * Find the page outline in a small RGB image (3 channels, row-major).
+ * Gives a reason instead when there's no convincing page (then leave the
+ * photo alone).
+ */
+export function findPageOutline(
+  rgb: Uint8Array,
+  w: number,
+  h: number,
+): { outline: PageOutline } | { reason: string } {
+  let found = bestQuad(rgb, w, h, 0);
+  // Brightness alone can't tell the shadowed end of a page from a light
+  // wooden desk, so when it gives a ragged shape, try again counting colour
+  // against paper (not first: that hurts coloured cards and certificates)
+  if ("reason" in found && found.reason.startsWith("shape score")) {
+    const retry = bestQuad(rgb, w, h, COLOUR_PENALTY);
+    if (!("reason" in retry)) found = retry;
+  }
+  if ("reason" in found) return { reason: found.reason };
+  const { corners, boundary, coverage } = found;
 
   // Split the traced outline into the four edges between corners
   const nearest = (c: Point) => {
