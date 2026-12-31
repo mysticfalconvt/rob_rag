@@ -224,3 +224,23 @@ export function routeLabel(route: Route): string {
       return "Your data + web";
   }
 }
+
+/**
+ * The route to show once the answer is done: what was actually used. The
+ * planned route is a guess made before the model runs; a "general" question
+ * that ended up searching the web was answered from the web. Tools that leave
+ * no sources (calendar, reminders…) can't be seen here, so a planned personal
+ * route is kept when only web sources show up (shown as mixed).
+ */
+export function routeFromSources(planned: Route, sourceTypes: string[]): Route {
+  const web = sourceTypes.some((s) => WEB_SOURCE_TYPES.has(s));
+  const personal = sourceTypes.some((s) => !WEB_SOURCE_TYPES.has(s));
+  const plannedPersonal = planned === "personal" || planned === "mixed";
+  const plannedWeb = planned === "web" || planned === "mixed";
+  if (web && (personal || plannedPersonal)) return "mixed";
+  if (web) return "web";
+  if (personal) return plannedWeb ? "mixed" : "personal";
+  return planned;
+}
+
+const WEB_SOURCE_TYPES = new Set(["web_search", "web_research", "web_page"]);

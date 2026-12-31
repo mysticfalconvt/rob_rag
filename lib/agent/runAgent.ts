@@ -8,12 +8,12 @@ import type { DynamicStructuredTool } from "@langchain/core/tools";
 import { estimateMessageTokens, getChatModel, getFastChatModel } from "../ai";
 import { buildSkillsCatalog, listSkills, readSoul } from "../assistant/store";
 import { generateAssistantTools, type SaveProposal } from "../assistant/tools";
+import { getActiveConfig } from "../config";
 import { buildUserContext, updateConversationTopics } from "../contextBuilder";
 import type { SummaryCache } from "../contextWindow";
 import { manageContext } from "../contextWindow";
 import { getHouseholdContext, getHouseholdNames } from "../documents/household";
 import { isDocumentScope, resolveDocumentScope } from "../documents/scope";
-import { getActiveConfig } from "../config";
 import { LLMRequestTracker } from "../llmTracking";
 import { scheduleMemoryExtraction } from "../memory/extract";
 import { buildMemorySection } from "../memory/store";
@@ -43,7 +43,7 @@ import {
   touchConversation,
   updateAssistantMessage,
 } from "./persistence";
-import { type Route, routeTurn } from "./router";
+import { type Route, routeFromSources, routeTurn } from "./router";
 import { SourceCollector } from "./sourceCollector";
 import { buildSystemPrompt } from "./systemPrompt";
 import { applyChannelToolPolicy } from "./toolPolicy";
@@ -476,9 +476,19 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
 
   // 10. Post-processing: final save, sources, title, topics, tracking.
   await updateAssistantMessage(assistantMessage.id, finalText);
-  if (route) {
+  // Label the answer by what it actually drew on, not the up-front guess
+  const shownRoute = route
+    ? routeFromSources(
+        route,
+        sourceCollector.getAll().map((s) => s.source),
+      )
+    : undefined;
+  if (shownRoute) {
     await prisma.message
-      .update({ where: { id: assistantMessage.id }, data: { route } })
+      .update({
+        where: { id: assistantMessage.id },
+        data: { route: shownRoute },
+      })
       .catch(() => {});
   }
   await touchConversation(convId).catch(() => {});
@@ -613,7 +623,7 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
     sources,
     conversationId: convId,
     saveProposals: channel === "web" ? saveProposals : [],
-    route,
+    route: shownRoute,
   };
 }
 
