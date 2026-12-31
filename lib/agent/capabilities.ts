@@ -142,7 +142,7 @@ export const CAPABILITY_GROUPS: CapabilityGroup[] = [
     label: "Web search & research",
     description:
       "Live web search and deep research (also the #search / #research commands).",
-    tools: ["web_search", "deep_research"],
+    tools: ["web_search", "deep_research", "read_webpage"],
   },
   {
     key: "reminders",
@@ -154,10 +154,12 @@ export const CAPABILITY_GROUPS: CapabilityGroup[] = [
     key: "assistant",
     label: "Notes, memory & skills",
     description:
-      "Save/recall long-term memory, save/use skills, and save notes.",
+      "Remember things about the person, search earlier chats, save/use skills, and save notes.",
     tools: [
       "save_memory",
-      "recall_memory",
+      "search_memories",
+      "forget_memory",
+      "search_past_conversations",
       "save_skill",
       "use_skill",
       "save_assistant_response",

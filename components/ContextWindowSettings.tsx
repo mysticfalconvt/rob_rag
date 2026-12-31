@@ -7,6 +7,8 @@ import styles from "./ContextWindowSettings.module.css";
 
 export default function ContextWindowSettings() {
   const [maxContextTokens, setMaxContextTokens] = useState(8000);
+  /** What "automatic" works out to right now (from LM Studio) */
+  const [autoBudget, setAutoBudget] = useState<number | null>(null);
   const [contextStrategy, setContextStrategy] = useState<
     "sliding" | "token" | "smart"
   >("smart");
@@ -40,6 +42,7 @@ export default function ContextWindowSettings() {
       if (response.ok) {
         const data = await response.json();
         setMaxContextTokens(data.maxContextTokens);
+        setAutoBudget(data.autoBudget ?? null);
         setContextStrategy(data.contextStrategy);
         setSlidingWindowSize(data.slidingWindowSize);
         setEnableContextSummary(data.enableContextSummary);
@@ -138,26 +141,45 @@ export default function ContextWindowSettings() {
             <label htmlFor="maxContextTokens" className={styles.label}>
               Max Context Tokens
             </label>
-            <span className={styles.valueDisplay}>{maxContextTokens}</span>
+            <span className={styles.valueDisplay}>
+              {maxContextTokens === 0
+                ? `Automatic${autoBudget ? ` (${autoBudget.toLocaleString()})` : ""}`
+                : maxContextTokens}
+            </span>
           </div>
           <p className={styles.description}>
-            Maximum tokens to use for conversation history. Typical models:
-            GPT-3.5 (4k-8k), GPT-4/Llama (8k-16k), Claude (8k-50k).
+            How much of the conversation, memories and tool results the chat
+            model sees per turn. Automatic uses the context size the model is
+            loaded with in LM Studio (minus room for the reply, up to 32k).
           </p>
-          <input
-            id="maxContextTokens"
-            type="range"
-            min="2000"
-            max="32000"
-            step="1000"
-            value={maxContextTokens}
-            onChange={(e) => setMaxContextTokens(Number(e.target.value))}
-            className={styles.slider}
-          />
-          <div className={styles.sliderLabels}>
-            <span>2k</span>
-            <span>32k</span>
-          </div>
+          <label className={styles.checkboxLabel}>
+            <input
+              type="checkbox"
+              checked={maxContextTokens === 0}
+              onChange={(e) =>
+                setMaxContextTokens(e.target.checked ? 0 : autoBudget || 16000)
+              }
+            />
+            Automatic (from LM Studio)
+          </label>
+          {maxContextTokens !== 0 && (
+            <>
+              <input
+                id="maxContextTokens"
+                type="range"
+                min="2000"
+                max="48000"
+                step="1000"
+                value={maxContextTokens}
+                onChange={(e) => setMaxContextTokens(Number(e.target.value))}
+                className={styles.slider}
+              />
+              <div className={styles.sliderLabels}>
+                <span>2k</span>
+                <span>48k</span>
+              </div>
+            </>
+          )}
         </div>
 
         {(contextStrategy === "sliding" || contextStrategy === "smart") && (

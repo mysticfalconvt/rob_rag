@@ -6,25 +6,25 @@ import {
 } from "@langchain/core/messages";
 import type { DynamicStructuredTool } from "@langchain/core/tools";
 import { estimateMessageTokens, getChatModel, getFastChatModel } from "../ai";
-import {
-  buildMemoryIndex,
-  buildSkillsCatalog,
-  listMemories,
-  listSkills,
-  readSoul,
-} from "../assistant/store";
+import { buildSkillsCatalog, listSkills, readSoul } from "../assistant/store";
 import { generateAssistantTools, type SaveProposal } from "../assistant/tools";
 import { buildUserContext, updateConversationTopics } from "../contextBuilder";
 import type { SummaryCache } from "../contextWindow";
 import { manageContext } from "../contextWindow";
-import { getHouseholdContext } from "../documents/household";
+import { getHouseholdContext, getHouseholdNames } from "../documents/household";
 import { isDocumentScope, resolveDocumentScope } from "../documents/scope";
+import { getActiveConfig } from "../config";
 import { LLMRequestTracker } from "../llmTracking";
+import { scheduleMemoryExtraction } from "../memory/extract";
+import { buildMemorySection } from "../memory/store";
+import { generateMemoryTools } from "../memory/tools";
+import { chatContextBudget } from "../modelContext";
 import prisma from "../prisma";
 import { getPrompts, interpolatePrompt } from "../prompts";
 import { analyzeReferencedSources } from "../sourceAnalysis";
 import { generateToolsForConfiguredPlugins } from "../toolGenerator";
 import { createRagTool } from "../tools/ragTool";
+import { urlsInText } from "../tools/webReaderTool";
 import { generateUtilityTools } from "../utilityTools";
 import { runAsViewer } from "../viewer";
 import {
@@ -43,6 +43,7 @@ import {
   touchConversation,
   updateAssistantMessage,
 } from "./persistence";
+import { type Route, routeTurn } from "./router";
 import { SourceCollector } from "./sourceCollector";
 import { buildSystemPrompt } from "./systemPrompt";
 import { applyChannelToolPolicy } from "./toolPolicy";
@@ -88,6 +89,7 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
     matrixRoomId,
     matrixSender,
     webIntent,
+    dataMode = "auto",
     allowedCapabilities,
     onToken,
     onEvent,
@@ -119,22 +121,23 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
   }));
   const attributedQuery = attribute(lastMessage);
 
-  // 1. Prompts + context settings + assistant soul/skills/memory.
-  const [prompts, contextSettings, soul, skills, memories] = await Promise.all([
-    getPrompts(),
-    prisma.settings.findUnique({
-      where: { id: "singleton" },
-      select: {
-        maxContextTokens: true,
-        contextStrategy: true,
-        slidingWindowSize: true,
-        enableContextSummary: true,
-      },
-    }),
-    readSoul(),
-    listSkills(),
-    listMemories(),
-  ]);
+  // 1. Prompts + context settings + assistant soul/skills.
+  const [prompts, contextSettings, soul, skills, householdNames] =
+    await Promise.all([
+      getPrompts(),
+      prisma.settings.findUnique({
+        where: { id: "singleton" },
+        select: {
+          maxContextTokens: true,
+          contextStrategy: true,
+          slidingWindowSize: true,
+          enableContextSummary: true,
+        },
+      }),
+      readSoul(),
+      listSkills(),
+      getHouseholdNames(),
+    ]);
 
   // 2. Conversation + persist the user's message.
   const convId = await resolveConversation({
@@ -145,6 +148,40 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
     firstMessageText: query,
   });
   const userMessage = await saveUserMessage(convId, query, lastAuthor);
+
+  // 2b. What this message needs: general knowledge, the web, the family's
+  // own data, or both (lib/agent/router.ts). Scheduled runs keep everything.
+  const previousRoute = isFirstMessage
+    ? null
+    : (((
+        await prisma.message.findFirst({
+          where: {
+            conversationId: convId,
+            role: "assistant",
+            route: { not: null },
+            id: { not: userMessage.id },
+          },
+          orderBy: { createdAt: "desc" },
+          select: { route: true },
+        })
+      )?.route as Route | null) ?? null);
+  const decision =
+    channel === "scheduled" || disableTools
+      ? null
+      : routeTurn({
+          query,
+          recent: history.slice(-4),
+          previousRoute,
+          householdNames: [
+            ...householdNames,
+            ...(userProfile.userName ? [userProfile.userName] : []),
+          ],
+          dataMode,
+          documentContext:
+            typeof documentPath === "string" && documentPath.trim() !== "",
+          webIntent: Boolean(webIntent),
+        });
+  const route: Route | undefined = decision?.route;
 
   // 3. LLM request tracker.
   const tracker = new LLMRequestTracker({
@@ -226,6 +263,7 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
       ...pluginTools,
       ...utilityTools,
       ...generateAssistantTools(),
+      ...generateMemoryTools(),
       ...(ragTool ? [ragTool] : []),
     ];
 
@@ -253,6 +291,15 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
       tools = picked.bound;
       heldBackTools = picked.heldBack;
     }
+
+    // General and web questions don't get the household tools: fewer tool
+    // schemas (more room, faster) and no searching documents for a question
+    // about black holes. They stay held back, so a call to one still works.
+    if (route === "general" || route === "web") {
+      const keep = route === "general" ? GENERAL_TOOL : WEB_TOOL;
+      heldBackTools = [...heldBackTools, ...tools.filter((t) => !keep(t.name))];
+      tools = tools.filter((t) => keep(t.name));
+    }
   }
 
   // 5. System prompt (single canonical builder).
@@ -274,17 +321,32 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
     matrixFormattingPrompt: prompts.matrixFormattingPrompt,
     webIntent,
     soul,
-    // Only advertise skills/memory when their tools are actually bound.
+    // Only advertise skills when their tool is actually bound.
     skillsCatalog: toolNames.includes("use_skill")
       ? buildSkillsCatalog(skills)
       : undefined,
-    memoryIndex: toolNames.includes("recall_memory")
-      ? buildMemoryIndex(memories)
-      : undefined,
+    memorySection:
+      channel === "scheduled" || (allowedCaps && !allowedCaps.has("assistant"))
+        ? undefined
+        : await buildMemorySection({
+            userId,
+            userName: userProfile.userName,
+            text: [history[history.length - 1]?.content ?? "", query].join(
+              "\n",
+            ),
+          }).catch((err) => {
+            console.error("[runAgent] memory section failed:", err);
+            return "";
+          }),
+    route,
   });
 
-  // 6. Context-window management over prior turns.
-  const maxTokens = contextSettings?.maxContextTokens ?? 8000;
+  // 6. Context-window management over prior turns. 0 = automatic: most of
+  // the context LM Studio loaded the model with (lib/modelContext.ts).
+  const maxTokens = await chatContextBudget(
+    contextSettings?.maxContextTokens,
+    (await getActiveConfig()).CHAT_MODEL_NAME,
+  );
   const strategy = (contextSettings?.contextStrategy ?? "smart") as
     | "sliding"
     | "token"
@@ -392,6 +454,8 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
           originalQuery: query,
           sourceCollector,
           saveProposals,
+          conversationId: convId,
+          readableUrls: new Set(urlsInText(query)),
         },
       },
       tracker,
@@ -412,6 +476,11 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
 
   // 10. Post-processing: final save, sources, title, topics, tracking.
   await updateAssistantMessage(assistantMessage.id, finalText);
+  if (route) {
+    await prisma.message
+      .update({ where: { id: assistantMessage.id }, data: { route } })
+      .catch(() => {});
+  }
   await touchConversation(convId).catch(() => {});
   if (toolTrace.length > 0) {
     saveToolNotes(assistantMessage.id, toolTrace).catch((err) =>
@@ -465,6 +534,12 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
     }
   }
 
+  // Automatic memories from what the person said (async, best-effort).
+  // Web chats only: Matrix rooms can have several speakers.
+  if (channel === "web" && (!allowedCaps || allowedCaps.has("assistant"))) {
+    scheduleMemoryExtraction(convId);
+  }
+
   // Topic extraction (async, best-effort).
   updateConversationTopics(convId, finalText).catch((err) =>
     console.error("[runAgent] topic update failed:", err),
@@ -493,7 +568,9 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
   const MAX_ANALYZED = 15;
   const collected = sourceCollector.getAll();
   const isWeb = (s: AgentSource) =>
-    s.source === "web_search" || s.source === "web_research";
+    s.source === "web_search" ||
+    s.source === "web_research" ||
+    s.source === "web_page";
   const docToolSources = collected
     .filter((s) => s.source === "document_tool")
     .map((s) => ({ ...s, source: "document", isReferenced: s.score >= 1 }));
@@ -536,8 +613,27 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
     sources,
     conversationId: convId,
     saveProposals: channel === "web" ? saveProposals : [],
+    route,
   };
 }
+
+/** Tools any question may use: memory, earlier chats, dates, skills. */
+const COMMON_TOOLS = new Set([
+  "date_math",
+  "search_memories",
+  "save_memory",
+  "forget_memory",
+  "search_past_conversations",
+  "use_skill",
+]);
+const GENERAL_TOOL = (name: string) =>
+  COMMON_TOOLS.has(name) || name === "web_search" || name === "read_webpage";
+const WEB_TOOL = (name: string) =>
+  COMMON_TOOLS.has(name) ||
+  name === "web_search" ||
+  name === "deep_research" ||
+  name === "read_webpage" ||
+  name.startsWith("weather_");
 
 const DOC_ID =
   /(?:id: |\/documents\/)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/g;

@@ -73,6 +73,16 @@ function ChatPageContent() {
     Array<{ id: string; name: string; enabled: boolean }>
   >([]);
   const [showSettings, setShowSettings] = useState(false);
+  // Whether chats may use the family's data: decided per message by default
+  const [dataMode, setDataMode] = useState<"auto" | "always" | "never">("auto");
+  useEffect(() => {
+    const saved = localStorage.getItem("chatDataMode");
+    if (saved === "always" || saved === "never") setDataMode(saved);
+  }, []);
+  const changeDataMode = (mode: "auto" | "always" | "never") => {
+    setDataMode(mode);
+    localStorage.setItem("chatDataMode", mode);
+  };
   const [toast, setToast] = useState<{
     message: string;
     type: "success" | "error";
@@ -220,7 +230,7 @@ function ChatPageContent() {
     setInput("");
     sentThisSessionRef.current = true;
     const sourceFilter = getSourceFilter();
-    await sendMessage(text, sourceFilter, documentPath || undefined);
+    await sendMessage(text, sourceFilter, documentPath || undefined, dataMode);
   };
 
   const handleSaveConversation = async () => {
@@ -356,6 +366,8 @@ function ChatPageContent() {
           onToggleSynced={() => setUseSynced(!useSynced)}
           onTogglePaperless={() => setUsePaperless(!usePaperless)}
           onToggleGoodreadsUser={handleToggleGoodreadsUser}
+          dataMode={dataMode}
+          onChangeDataMode={changeDataMode}
           onSaveConversation={handleSaveConversation}
           onDeleteConversation={handleDeleteConversation}
         />

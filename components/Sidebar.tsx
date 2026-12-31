@@ -159,6 +159,15 @@ function SidebarContent({ appName }: SidebarContentProps) {
           </Link>
 
           <Link
+            href="/memory"
+            className={`${styles.link} ${isActive("/memory") ? styles.active : ""}`}
+            onClick={closeMobileMenu}
+          >
+            <i className="fas fa-brain"></i>
+            <span>Memory</span>
+          </Link>
+
+          <Link
             href="/files"
             className={`${styles.link} ${isActive("/files") ? styles.active : ""}`}
             onClick={closeMobileMenu}

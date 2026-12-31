@@ -8,16 +8,21 @@ import type { Channel } from "./types";
  * Tool output (emails, web pages, documents) can carry prompt-injection text,
  * so tools with lasting or destructive effects are restricted:
  *
- *  - save_skill / save_memory change what the assistant is told in every
- *    future conversation. They are never bound for Matrix or scheduled runs;
- *    in web chat they only *propose* a save, which the user confirms on the
- *    save card (see lib/assistant/tools.ts).
+ *  - save_skill changes what the assistant is told in every future
+ *    conversation; save_memory / forget_memory change one person's memory.
+ *    They are never bound for Matrix or scheduled runs. In web chat a skill
+ *    is only *proposed* (the user confirms it on the save card), and memory
+ *    tools only act when the user's own message asks (lib/memory/tools.ts).
  *  - Email write tools (archive/delete/cleanup) are never bound for Matrix or
  *    scheduled runs. In web chat they need a one-time code that must appear in
  *    the user's own next message (see withUserConfirmation).
  */
 
-export const SELF_MODIFYING_TOOLS = ["save_skill", "save_memory"];
+export const SELF_MODIFYING_TOOLS = [
+  "save_skill",
+  "save_memory",
+  "forget_memory",
+];
 export const CONFIRMATION_REQUIRED_TOOLS = [
   "archive_email",
   "delete_email",

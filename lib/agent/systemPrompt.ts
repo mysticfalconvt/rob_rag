@@ -1,4 +1,5 @@
 import { currentDateTimeLine } from "../timezone";
+import type { Route } from "./router";
 import type { Channel } from "./types";
 
 /**
@@ -16,6 +17,38 @@ const SCHEDULED_NOTE =
  * scattered inline `if (tools.some(...))` prompt mutations that used to live in
  * the chat route. Guidance is only included for tools that are actually bound.
  */
+/** What this turn is about, decided by lib/agent/router.ts. */
+export function routeGuidance(route: Route | undefined): string {
+  switch (route) {
+    case "general":
+      return (
+        "This message is a general question or conversation, not about the family's own records. Answer " +
+        "from your own knowledge like a knowledgeable friend: for explanations, advice and discussion give a " +
+        "complete, well-organized answer (headings or lists when they help); for quick questions be brief. " +
+        "Don't search the family's documents for it. Use web_search (then read_webpage) only if the answer " +
+        "depends on recent or changing facts you can't be sure of. If it does turn out to need the family's " +
+        "own records, say so and call search_knowledge_base."
+      );
+    case "web":
+      return (
+        "This message needs current information from the web, not the family's records. Search with " +
+        "web_search, then open the 1–3 most relevant results with read_webpage before answering, because " +
+        "snippets are often incomplete or stale. Answer from what the pages say, mention when the " +
+        "information is from, and cite the pages you used as markdown links."
+      );
+    case "mixed":
+      return (
+        "This message involves both the family's own data and outside information. Look up the family's " +
+        "side with their tools, and the outside facts with web_search and read_webpage, then combine them. " +
+        "Make clear which part came from their records and which from the web (cite pages as links)."
+      );
+    case "personal":
+      return "This message is about the family's own data: answer from their tools, not general knowledge.";
+    default:
+      return "";
+  }
+}
+
 export function buildToolGuidance(toolNames: string[]): string {
   if (toolNames.length === 0) return "";
 
@@ -23,9 +56,8 @@ export function buildToolGuidance(toolNames: string[]): string {
   const hasAny = (pred: (n: string) => boolean) => toolNames.some(pred);
 
   let guidance =
-    "You have tools for the household's own data. Answer general-knowledge questions (definitions, math, " +
-    "common facts, jokes) directly without tools. For anything about the family's own documents, books, " +
-    "calendar, files or notes, use a tool rather than guessing. " +
+    "Answer general-knowledge questions directly without tools. For anything about the family's own " +
+    "documents, books, calendar, files or notes, use a tool rather than guessing. " +
     "Call several tools in one step when they're independent, and chain them when one result decides the " +
     "next call. Stop calling tools once you can answer. " +
     'When a tool reports a count ("ACCURATE COUNT"), trust it: the tools query the full database. ' +
@@ -75,8 +107,22 @@ export function buildToolGuidance(toolNames: string[]): string {
   }
   if (has("web_search")) {
     guidance +=
-      " You have a web_search tool for looking up current events, news, weather, and real-time information. " +
-      "Use it when the user asks about recent events, current facts, or anything that requires up-to-date information.";
+      " web_search looks things up on the web (news, prices, releases, anything current). Search results are " +
+      "only snippets: when the answer matters, open the best 1–3 results with read_webpage and answer from " +
+      "the page text. Cite pages you used as markdown links.";
+  } else if (has("read_webpage")) {
+    guidance +=
+      " read_webpage opens a link the user sent and returns its text.";
+  }
+  if (has("search_past_conversations")) {
+    guidance +=
+      ' When the user refers to an earlier conversation ("what did you tell me about…", "the plan from last ' +
+      'week"), use search_past_conversations.';
+  }
+  if (has("save_memory")) {
+    guidance +=
+      " When the user asks you to remember something, call save_memory with one short sentence about them. " +
+      "Memories are also picked up automatically after chats, so don't offer to save things unprompted.";
   }
   if (has("deep_research")) {
     guidance +=
@@ -143,8 +189,10 @@ export function buildSystemPrompt(opts: {
   soul?: string;
   /** Compact catalog of available skills (see lib/assistant/store.ts). */
   skillsCatalog?: string;
-  /** Compact index of known memories (see lib/assistant/store.ts). */
-  memoryIndex?: string;
+  /** What the assistant remembers about the person (lib/memory/store.ts). */
+  memorySection?: string;
+  /** Which sources this turn uses (lib/agent/router.ts). */
+  route?: Route;
   /** Override "now" (tests). */
   now?: Date;
   /** Every tool the person may use, including ones not bound this turn. */
@@ -161,8 +209,8 @@ export function buildSystemPrompt(opts: {
     prompt += `\n\n${opts.userContext}`;
   }
 
-  if (opts.memoryIndex?.trim()) {
-    prompt += `\n\n${opts.memoryIndex.trim()}`;
+  if (opts.memorySection?.trim()) {
+    prompt += `\n\n${opts.memorySection.trim()}`;
   }
 
   // Matrix (and scheduled, which posts to Matrix) needs formatting guidance +
@@ -182,6 +230,10 @@ export function buildSystemPrompt(opts: {
   const guidance = buildToolGuidance(opts.toolNames);
   if (guidance) {
     prompt += `\n\n${guidance}`;
+  }
+  const routeNote = routeGuidance(opts.route);
+  if (routeNote) {
+    prompt += `\n\n${routeNote}`;
   }
 
   if (opts.skillsCatalog?.trim()) {
@@ -227,7 +279,9 @@ export function describeCapabilities(toolNames: string[]): string {
   if (has((n) => n.includes("email")))
     parts.push("search, read and tidy email");
   if (has((n) => n === "web_search" || n === "deep_research"))
-    parts.push("search the web and do in-depth research");
+    parts.push("search the web, read web pages and do in-depth research");
+  if (has((n) => n === "search_past_conversations"))
+    parts.push("look back through earlier conversations");
   if (has((n) => n === "create_reminder"))
     parts.push("set, list and cancel reminders");
   if (has((n) => n.startsWith("weather_"))) parts.push("check the weather");
@@ -239,8 +293,15 @@ export function describeCapabilities(toolNames: string[]): string {
     has((n) => n.startsWith("list_container") || n.startsWith("get_container"))
   )
     parts.push("check Docker containers");
-  if (has((n) => n === "save_memory" || n === "save_assistant_response"))
-    parts.push("remember things and save notes");
+  if (
+    has(
+      (n) =>
+        n === "save_memory" ||
+        n === "search_memories" ||
+        n === "save_assistant_response",
+    )
+  )
+    parts.push("remember things about the person and save notes");
   parts.push("work out dates");
   return parts.join("; ");
 }

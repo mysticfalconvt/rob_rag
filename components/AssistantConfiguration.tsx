@@ -11,28 +11,17 @@ interface Skill {
   whenToUse: string;
   body: string;
 }
-interface Memory {
-  slug: string;
-  name: string;
-  description: string;
-  type: string;
-  body: string;
-}
 
 type SkillDraft = { name: string; description: string; whenToUse: string; body: string };
-type MemoryDraft = { name: string; description: string; type: string; body: string };
 
 const EMPTY_SKILL: SkillDraft = { name: "", description: "", whenToUse: "", body: "" };
-const EMPTY_MEMORY: MemoryDraft = { name: "", description: "", type: "note", body: "" };
 
 export default function AssistantConfiguration() {
   const [soul, setSoul] = useState("");
   const [soulDefault, setSoulDefault] = useState("");
   const [autoTriage, setAutoTriage] = useState(true);
   const [skills, setSkills] = useState<Skill[]>([]);
-  const [memories, setMemories] = useState<Memory[]>([]);
   const [skillDraft, setSkillDraft] = useState<SkillDraft | null>(null);
-  const [memoryDraft, setMemoryDraft] = useState<MemoryDraft | null>(null);
   const [loading, setLoading] = useState(true);
   const [savingSoul, setSavingSoul] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: "success" | "error" } | null>(null);
@@ -43,11 +32,10 @@ export default function AssistantConfiguration() {
   useEffect(() => {
     (async () => {
       try {
-        const [soulRes, triageRes, skillsRes, memRes] = await Promise.all([
+        const [soulRes, triageRes, skillsRes] = await Promise.all([
           fetch("/api/assistant/soul"),
           fetch("/api/assistant"),
           fetch("/api/assistant/skills"),
-          fetch("/api/assistant/memory"),
         ]);
         if (soulRes.ok) {
           const d = await soulRes.json();
@@ -56,7 +44,6 @@ export default function AssistantConfiguration() {
         }
         if (triageRes.ok) setAutoTriage((await triageRes.json()).autoTriage ?? true);
         if (skillsRes.ok) setSkills(await skillsRes.json());
-        if (memRes.ok) setMemories(await memRes.json());
       } catch (e) {
         console.error("Failed to load assistant config:", e);
       } finally {
@@ -75,10 +62,6 @@ export default function AssistantConfiguration() {
   const refreshSkills = async () => {
     const res = await fetch("/api/assistant/skills");
     if (res.ok) setSkills(await res.json());
-  };
-  const refreshMemories = async () => {
-    const res = await fetch("/api/assistant/memory");
-    if (res.ok) setMemories(await res.json());
   };
 
   const saveSoul = async () => {
@@ -147,40 +130,6 @@ export default function AssistantConfiguration() {
     }
   };
 
-  const saveMemory = async () => {
-    if (!memoryDraft?.name.trim() || !memoryDraft.body.trim()) {
-      notify("Memory name and detail are required", "error");
-      return;
-    }
-    try {
-      const res = await fetch("/api/assistant/memory", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(memoryDraft),
-      });
-      if (!res.ok) throw new Error();
-      setMemoryDraft(null);
-      await refreshMemories();
-      notify("Memory saved");
-    } catch {
-      notify("Failed to save memory", "error");
-    }
-  };
-
-  const deleteMemory = async (name: string) => {
-    if (!confirm(`Delete memory "${name}"?`)) return;
-    try {
-      const res = await fetch(`/api/assistant/memory?name=${encodeURIComponent(name)}`, {
-        method: "DELETE",
-      });
-      if (!res.ok) throw new Error();
-      await refreshMemories();
-      notify("Memory deleted");
-    } catch {
-      notify("Failed to delete memory", "error");
-    }
-  };
-
   if (loading) {
     return (
       <div className={styles.card}>
@@ -230,7 +179,7 @@ export default function AssistantConfiguration() {
           <div>
             <h2 className={styles.cardTitle}>Post-conversation triage</h2>
             <p className={styles.subtitle}>
-              After each chat, suggest saving a skill or memory when something looks worth keeping.
+              After each chat, suggest saving a reusable skill when the conversation worked out a repeatable procedure. (Memories are saved automatically.)
             </p>
           </div>
           <label className={styles.switch}>
@@ -348,105 +297,17 @@ export default function AssistantConfiguration() {
         )}
       </div>
 
-      {/* Memory */}
+      {/* Memory moved to its own page, per person */}
       <div className={styles.card}>
         <div className={styles.header}>
           <div>
             <h2 className={styles.cardTitle}>Memory</h2>
             <p className={styles.subtitle}>
-              Durable facts injected into every conversation (full text fetched via recall_memory).
+              Each person&apos;s memories are picked up automatically from their chats and managed on the{" "}
+              <a href="/memory">Memory page</a>.
             </p>
           </div>
-          <div className={styles.buttonGroup}>
-            <button
-              className={styles.saveButton}
-              onClick={() => setMemoryDraft({ ...EMPTY_MEMORY })}
-            >
-              + New memory
-            </button>
-          </div>
         </div>
-
-        {memories.length === 0 && !memoryDraft && (
-          <p className={styles.description}>No memories yet.</p>
-        )}
-
-        <div className={styles.list}>
-          {memories.map((m) => (
-            <div key={m.slug} className={styles.row}>
-              <div className={styles.rowMain}>
-                <span className={styles.rowName}>
-                  {m.name} <span className={styles.tag}>{m.type}</span>
-                </span>
-                <span className={styles.rowDesc}>{m.description}</span>
-              </div>
-              <div className={styles.rowActions}>
-                <button
-                  className={styles.linkBtn}
-                  onClick={() =>
-                    setMemoryDraft({
-                      name: m.name,
-                      description: m.description,
-                      type: m.type,
-                      body: m.body,
-                    })
-                  }
-                >
-                  Edit
-                </button>
-                <button
-                  className={styles.linkBtnDanger}
-                  onClick={() => deleteMemory(m.name)}
-                >
-                  Delete
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        {memoryDraft && (
-          <div className={styles.editor}>
-            <label className={styles.label}>Name</label>
-            <input
-              className={styles.input}
-              value={memoryDraft.name}
-              onChange={(e) => setMemoryDraft({ ...memoryDraft, name: e.target.value })}
-            />
-            <label className={styles.label}>Description</label>
-            <input
-              className={styles.input}
-              value={memoryDraft.description}
-              onChange={(e) =>
-                setMemoryDraft({ ...memoryDraft, description: e.target.value })
-              }
-            />
-            <label className={styles.label}>Type</label>
-            <input
-              className={styles.input}
-              value={memoryDraft.type}
-              onChange={(e) => setMemoryDraft({ ...memoryDraft, type: e.target.value })}
-            />
-            <label className={styles.label}>Detail</label>
-            <textarea
-              className={styles.textarea}
-              rows={3}
-              value={memoryDraft.body}
-              onChange={(e) => setMemoryDraft({ ...memoryDraft, body: e.target.value })}
-            />
-            <div className={styles.editorActions}>
-              <button className={styles.resetButton} onClick={() => setMemoryDraft(null)}>
-                Cancel
-              </button>
-              <button className={styles.saveButton} onClick={saveMemory}>
-                Save memory
-              </button>
-            </div>
-            <p className={styles.description}>
-              Saving with an existing name overwrites that memory.
-            </p>
-          </div>
-        )}
       </div>
 
       {toast && <Toast message={toast.message} type={toast.type} />}

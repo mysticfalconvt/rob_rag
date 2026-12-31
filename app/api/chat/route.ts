@@ -26,6 +26,7 @@ export async function POST(req: NextRequest) {
       documentPath,
       webSearchQuery,
       webResearchQuery,
+      dataMode,
     } = body;
 
     // Authenticate the web user and load their profile.
@@ -83,6 +84,8 @@ export async function POST(req: NextRequest) {
             sourceCount,
             documentPath,
             webIntent,
+            dataMode:
+              dataMode === "always" || dataMode === "never" ? dataMode : "auto",
             onToken: (value) => send(controller, { type: "token", value }),
             onEvent: (event) => send(controller, event),
           });
@@ -96,6 +99,7 @@ export async function POST(req: NextRequest) {
             type: "sources",
             sources: result.sources,
             conversationId: result.conversationId,
+            route: result.route ?? null,
           });
           controller.close();
         } catch (error) {

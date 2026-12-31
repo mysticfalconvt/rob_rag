@@ -28,3 +28,28 @@ export async function getHouseholdContext(
     return "";
   }
 }
+
+/**
+ * Names that mean a question is about the household: people's names, first
+ * names and aliases (for lib/agent/router.ts).
+ */
+export async function getHouseholdNames(): Promise<string[]> {
+  try {
+    const people = await prisma.person.findMany({
+      select: { name: true, aliases: true },
+      take: 40,
+    });
+    const names = new Set<string>();
+    for (const p of people) {
+      names.add(p.name);
+      const parts = p.name.split(/\s+/);
+      if (parts[0]) names.add(parts[0]);
+      // Family surname too ("boskind digital", "the Boskind account")
+      if (parts.length > 1) names.add(parts[parts.length - 1]);
+      for (const a of p.aliases) names.add(a);
+    }
+    return [...names].filter((n) => n.trim().length >= 3);
+  } catch {
+    return [];
+  }
+}

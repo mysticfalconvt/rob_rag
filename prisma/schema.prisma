@@ -24,6 +24,8 @@ model AuthUser {
   userBio           String?
   userPreferences   String?
   matrixUserId      String?        @unique
+  /// Admins only: use every household member's memories in their own chats
+  useAllMemories    Boolean        @default(false)
   createdAt         DateTime       @default(now())
   updatedAt         DateTime       @updatedAt
   createdBy         String?
@@ -33,6 +35,7 @@ model AuthUser {
   emailAccounts     EmailAccount[]
   person            Person?
   uploadedDocuments Document[]
+  memories          UserMemory[]
 
   @@index([email])
   @@index([role])
@@ -128,6 +131,8 @@ model Conversation {
   matrixThreadId String?
   /// Rolling summary of older turns, JSON {summary, count, anchor} (lib/contextWindow.ts)
   contextSummary String?
+  /// Messages already read for automatic memories (lib/memory/extract.ts)
+  memoryMessageCount Int   @default(0)
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
   user           AuthUser  @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -136,6 +141,25 @@ model Conversation {
   @@index([userId])
   @@index([createdAt])
   @@index([matrixRoomId])
+}
+
+/// Something the assistant remembers about one person (lib/memory/store.ts)
+model UserMemory {
+  id             String   @id @default(uuid())
+  userId         String
+  content        String
+  /// preference | fact | person | project | other
+  category       String?
+  /// auto (picked up from a chat) | chat (asked to remember) | manual (memory page)
+  source         String   @default("auto")
+  conversationId String?
+  /// Embedding of content (number[]), for picking the relevant memories
+  embedding      Json?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  user           AuthUser @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model Message {
@@ -147,6 +171,8 @@ model Message {
   sources        String?
   /// What the tools returned for this reply, kept for follow-up questions
   toolNotes      String?
+  /// Which sources the reply was routed to: general | web | personal | mixed
+  route          String?
   createdAt      DateTime     @default(now())
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
@@ -168,7 +194,7 @@ model Settings {
   noSourcesSystemPrompt   String?
   titleGenerationPrompt   String?
   matrixFormattingPrompt  String?
-  maxContextTokens        Int       @default(8000)
+  maxContextTokens        Int       @default(0) // 0 = automatic (lib/modelContext.ts)
   contextStrategy         String    @default("smart")
   slidingWindowSize       Int       @default(10)
   enableContextSummary    Boolean   @default(true)

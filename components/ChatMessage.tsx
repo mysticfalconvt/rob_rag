@@ -17,7 +17,34 @@ interface Message {
   content: string;
   sources?: Source[];
   steps?: ActivityStep[];
+  route?: string | null;
 }
+
+const ROUTE_LABELS: Record<
+  string,
+  { icon: string; label: string; title: string }
+> = {
+  general: {
+    icon: "fa-lightbulb",
+    label: "General knowledge",
+    title: "Answered from the model's own knowledge, without your data",
+  },
+  web: {
+    icon: "fa-globe",
+    label: "Web",
+    title: "Answered from the web, without your data",
+  },
+  personal: {
+    icon: "fa-house",
+    label: "Your data",
+    title: "Answered from your documents, books, calendar and other data",
+  },
+  mixed: {
+    icon: "fa-layer-group",
+    label: "Your data + web",
+    title: "Answered from your data and the web",
+  },
+};
 
 interface ChatMessageProps {
   message: Message;
@@ -79,6 +106,17 @@ export default function ChatMessage({ message }: ChatMessageProps) {
         {message.role === "assistant" && message.sources && (
           <SourceCitation sources={message.sources} />
         )}
+        {message.role === "assistant" &&
+          message.route &&
+          ROUTE_LABELS[message.route] && (
+            <div
+              className={styles.routeChip}
+              title={ROUTE_LABELS[message.route].title}
+            >
+              <i className={`fas ${ROUTE_LABELS[message.route].icon}`} />{" "}
+              {ROUTE_LABELS[message.route].label}
+            </div>
+          )}
       </div>
     </div>
   );
