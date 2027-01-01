@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect } from "react";
+// Loaded on every page so the install prompt is caught as early as possible
+import "@/lib/installPrompt";
 
 export default function ServiceWorkerRegister() {
   useEffect(() => {

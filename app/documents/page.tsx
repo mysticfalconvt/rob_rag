@@ -22,6 +22,7 @@ import {
 import UpcomingPanel from "@/components/documents/UpcomingPanel";
 import UploadPanel from "@/components/documents/UploadPanel";
 import ZipDownloadButton from "@/components/documents/ZipDownloadButton";
+import { InstallShareHint } from "@/components/InstallAppButton";
 import {
   type CollectionFilter,
   filterToSearchParams,
@@ -479,6 +480,7 @@ export default function DocumentsPage() {
         </div>
       </div>
 
+      <InstallShareHint />
       <UploadPanel onUploaded={() => load()} />
 
       <UpcomingPanel />

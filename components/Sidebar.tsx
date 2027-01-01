@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
+import InstallAppButton from "@/components/InstallAppButton";
 import { useAuth } from "@/hooks/useAuth";
 import styles from "./Sidebar.module.css";
 
@@ -290,6 +291,7 @@ function SidebarContent({ appName }: SidebarContentProps) {
         )}
 
         <div className={styles.footer}>
+          <InstallAppButton />
           {user && (
             <div className={styles.userSection}>
               <div className={styles.userInfo}>
