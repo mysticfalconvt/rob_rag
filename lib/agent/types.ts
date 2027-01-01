@@ -104,6 +104,8 @@ export interface RunAgentInput {
    * use the final text.
    */
   onEvent?: (event: AgentEvent) => void | Promise<void>;
+  /** Called once the conversation exists (new or continued) */
+  onConversation?: (conversationId: string) => void;
 }
 
 /** A progress event describing what the agent is doing mid-run. */

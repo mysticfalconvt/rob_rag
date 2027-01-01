@@ -1,0 +1,104 @@
+.row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid rgba(127, 127, 127, 0.4);
+  border-radius: 0.5rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.button.on {
+  border-color: #10b981;
+  color: #059669;
+  background: rgba(16, 185, 129, 0.1);
+}
+
+.button:disabled,
+.link:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.link {
+  border: none;
+  background: none;
+  color: #3b82f6;
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.note {
+  margin: 0.5rem 0 0;
+  font-size: 0.82rem;
+  opacity: 0.75;
+  line-height: 1.4;
+}
+
+.prompt {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin: 0.25rem 0 0.75rem 3.5rem;
+  padding: 0.55rem 0.8rem;
+  max-width: 36rem;
+  border-radius: 0.75rem;
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  background: rgba(59, 130, 246, 0.08);
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
+
+.prompt > i {
+  color: #3b82f6;
+}
+
+.prompt > span {
+  flex: 1;
+}
+
+.promptButton {
+  padding: 0.35rem 0.8rem;
+  border: none;
+  border-radius: 0.5rem;
+  background: #3b82f6;
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.promptClose {
+  padding: 0.2rem;
+  border: none;
+  background: none;
+  color: inherit;
+  opacity: 0.6;
+  cursor: pointer;
+}
+
+@media (max-width: 600px) {
+  .prompt {
+    margin-left: 0;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .button.on {
+    color: #6ee7b7;
+  }
+}
