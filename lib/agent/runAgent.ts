@@ -14,6 +14,7 @@ import type { SummaryCache } from "../contextWindow";
 import { manageContext } from "../contextWindow";
 import { getHouseholdContext, getHouseholdNames } from "../documents/household";
 import { isDocumentScope, resolveDocumentScope } from "../documents/scope";
+import { getHomeLocation, homeLocationLine } from "../homeLocation";
 import { LLMRequestTracker } from "../llmTracking";
 import { scheduleMemoryExtraction } from "../memory/extract";
 import { buildMemorySection } from "../memory/store";
@@ -308,6 +309,7 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
   const userContextString = [
     buildUserContext(userProfile.userName, userProfile.userBio),
     await getHouseholdContext(userId),
+    homeLocationLine(await getHomeLocation()),
   ]
     .filter(Boolean)
     .join("\n");
