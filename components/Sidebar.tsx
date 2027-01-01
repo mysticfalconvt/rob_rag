@@ -18,46 +18,116 @@ interface SidebarContentProps {
   appName: string;
 }
 
+const PAGE = 30;
+
+interface NavItem {
+  href: string;
+  icon: string;
+  label: string;
+}
+
+/** Everyday pages, always shown. */
+const MAIN_NAV: NavItem[] = [
+  { href: "/documents", icon: "fa-file-invoice", label: "Documents" },
+  { href: "/books", icon: "fa-book", label: "Books" },
+  { href: "/memory", icon: "fa-brain", label: "Memory" },
+  { href: "/files", icon: "fa-folder-open", label: "Notes & Files" },
+];
+
+/** Occasional pages, folded under "More". */
+const MORE_NAV: NavItem[] = [
+  { href: "/tags", icon: "fa-tags", label: "Tags" },
+  { href: "/status", icon: "fa-server", label: "Status" },
+  { href: "/config", icon: "fa-cog", label: "Config" },
+];
+
+const ADMIN_NAV: NavItem[] = [
+  { href: "/scheduled", icon: "fa-clock", label: "Scheduled Tasks" },
+  { href: "/admin/dashboard", icon: "fa-chart-line", label: "Dashboard" },
+  { href: "/admin/users", icon: "fa-users-cog", label: "Manage Users" },
+  { href: "/admin/activity", icon: "fa-history", label: "Activity Log" },
+];
+
 function SidebarContent({ appName }: SidebarContentProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const currentConversationId = searchParams.get("conversation");
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
+  const [query, setQuery] = useState("");
+  const [take, setTake] = useState(PAGE);
+  const [loading, setLoading] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const { user, logout } = useAuth();
 
   const isActive = (path: string) =>
     pathname === path || (path !== "/" && pathname?.startsWith(`${path}/`));
 
+  const moreItems =
+    user?.role === "admin" ? [...MORE_NAV, ...ADMIN_NAV] : MORE_NAV;
+  const moreHasActive = moreItems.some((item) => isActive(item.href));
+
+  // "More" remembers whether it was open; it's always open on one of its pages.
   useEffect(() => {
-    const fetchConversations = async () => {
+    setMoreOpen(window.localStorage.getItem("sidebarMoreOpen") === "1");
+  }, []);
+  const toggleMore = () => {
+    setMoreOpen((open) => {
+      window.localStorage.setItem("sidebarMoreOpen", open ? "0" : "1");
+      return !open;
+    });
+  };
+
+  // Debounce typing before searching on the server.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setQuery(searchQuery.trim());
+      setTake(PAGE);
+    }, 250);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const fetchConversations = async (showLoading: boolean) => {
+      if (document.visibilityState === "hidden") return;
+      if (showLoading) setLoading(true);
       try {
-        const res = await fetch("/api/conversations");
-        if (res.ok) {
-          const data = await res.json();
-          setConversations(data);
-        }
+        const params = new URLSearchParams({ take: String(take) });
+        if (query) params.set("q", query);
+        const res = await fetch(`/api/conversations?${params}`);
+        if (res.ok && !cancelled) setConversations(await res.json());
       } catch (error) {
         console.error("Failed to fetch conversations:", error);
+      } finally {
+        if (showLoading && !cancelled) setLoading(false);
       }
     };
 
-    fetchConversations();
-    // Refresh conversations every 5 seconds when on chat page
-    const interval = setInterval(fetchConversations, 5000);
-
-    // Listen for custom event to open mobile menu
-    const handleOpenMenu = () => {
-      setIsMobileMenuOpen(true);
-    };
-    window.addEventListener("openMobileMenu" as any, handleOpenMenu);
-
+    fetchConversations(true);
+    // Keep titles and order fresh while chatting.
+    const interval = setInterval(() => fetchConversations(false), 5000);
     return () => {
+      cancelled = true;
       clearInterval(interval);
-      window.removeEventListener("openMobileMenu" as any, handleOpenMenu);
     };
+  }, [query, take]);
+
+  useEffect(() => {
+    const handleOpenMenu = () => setIsMobileMenuOpen(true);
+    window.addEventListener("openMobileMenu", handleOpenMenu);
+    return () => window.removeEventListener("openMobileMenu", handleOpenMenu);
   }, []);
+
+  useEffect(() => {
+    if (!isMobileMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsMobileMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isMobileMenuOpen]);
 
   const handleDeleteConversation = async (id: string, e: React.MouseEvent) => {
     e.preventDefault();
@@ -98,17 +168,22 @@ function SidebarContent({ appName }: SidebarContentProps) {
     setIsMobileMenuOpen(false);
   };
 
+  const navLink = (item: NavItem) => (
+    <Link
+      key={item.href}
+      href={item.href}
+      className={`${styles.link} ${isActive(item.href) ? styles.active : ""}`}
+      onClick={closeMobileMenu}
+    >
+      <i className={`fas ${item.icon}`} aria-hidden />
+      <span>{item.label}</span>
+    </Link>
+  );
+
+  const showMore = moreOpen || moreHasActive;
+
   return (
     <>
-      {/* Hamburger Menu Button - Mobile Only */}
-      <button
-        className={styles.hamburger}
-        onClick={() => setIsMobileMenuOpen(true)}
-        aria-label="Open menu"
-      >
-        <i className="fas fa-bars"></i>
-      </button>
-
       {/* Backdrop Overlay - Mobile Only */}
       {isMobileMenuOpen && (
         <div className={styles.backdrop} onClick={closeMobileMenu} />
@@ -119,198 +194,132 @@ function SidebarContent({ appName }: SidebarContentProps) {
       >
         <div className={styles.sidebarHeader}>
           <div className={styles.logo}>
-            <i className="fas fa-robot"></i>
+            <i className="fas fa-robot" aria-hidden />
             <span>{appName}</span>
           </div>
           <button
+            type="button"
             className={styles.closeButton}
             onClick={closeMobileMenu}
             aria-label="Close menu"
           >
-            <i className="fas fa-times"></i>
+            <i className="fas fa-times" aria-hidden />
           </button>
         </div>
 
+        <Link
+          href="/"
+          className={`${styles.newChat} ${isActive("/") && !currentConversationId ? styles.newChatActive : ""}`}
+          onClick={closeMobileMenu}
+        >
+          <i className="fas fa-plus" aria-hidden />
+          <span>New Chat</span>
+        </Link>
+
         <nav className={styles.nav}>
-          <Link
-            href="/"
-            className={`${styles.link} ${isActive("/") && !currentConversationId ? styles.active : ""}`}
-            onClick={closeMobileMenu}
+          {MAIN_NAV.map(navLink)}
+          <button
+            type="button"
+            className={`${styles.link} ${styles.moreToggle}`}
+            onClick={toggleMore}
+            aria-expanded={showMore}
+            disabled={moreHasActive}
           >
-            <i className="fas fa-plus"></i>
-            <span>New Chat</span>
-          </Link>
-
-          <Link
-            href="/documents"
-            className={`${styles.link} ${isActive("/documents") ? styles.active : ""}`}
-            onClick={closeMobileMenu}
-          >
-            <i className="fas fa-file-invoice"></i>
-            <span>Documents</span>
-          </Link>
-
-          <Link
-            href="/books"
-            className={`${styles.link} ${isActive("/books") ? styles.active : ""}`}
-            onClick={closeMobileMenu}
-          >
-            <i className="fas fa-book"></i>
-            <span>Books</span>
-          </Link>
-
-          <Link
-            href="/memory"
-            className={`${styles.link} ${isActive("/memory") ? styles.active : ""}`}
-            onClick={closeMobileMenu}
-          >
-            <i className="fas fa-brain"></i>
-            <span>Memory</span>
-          </Link>
-
-          <Link
-            href="/files"
-            className={`${styles.link} ${isActive("/files") ? styles.active : ""}`}
-            onClick={closeMobileMenu}
-          >
-            <i className="fas fa-folder-open"></i>
-            <span>Notes &amp; Files</span>
-          </Link>
-
-          <Link
-            href="/status"
-            className={`${styles.link} ${isActive("/status") ? styles.active : ""}`}
-            onClick={closeMobileMenu}
-          >
-            <i className="fas fa-server"></i>
-            <span>Status</span>
-          </Link>
-
-          <Link
-            href="/tags"
-            className={`${styles.link} ${isActive("/tags") ? styles.active : ""}`}
-            onClick={closeMobileMenu}
-          >
-            <i className="fas fa-tags"></i>
-            <span>Tags</span>
-          </Link>
-
-          <Link
-            href="/config"
-            className={`${styles.link} ${isActive("/config") ? styles.active : ""}`}
-            onClick={closeMobileMenu}
-          >
-            <i className="fas fa-cog"></i>
-            <span>Config</span>
-          </Link>
-
-          {user?.role === "admin" && (
-            <>
-              <Link
-                href="/scheduled"
-                className={`${styles.link} ${isActive("/scheduled") ? styles.active : ""}`}
-                onClick={closeMobileMenu}
-              >
-                <i className="fas fa-clock"></i>
-                <span>Scheduled Tasks</span>
-              </Link>
-              <Link
-                href="/admin/dashboard"
-                className={`${styles.link} ${isActive("/admin/dashboard") ? styles.active : ""}`}
-                onClick={closeMobileMenu}
-              >
-                <i className="fas fa-chart-line"></i>
-                <span>Dashboard</span>
-              </Link>
-              <Link
-                href="/admin/users"
-                className={`${styles.link} ${isActive("/admin/users") ? styles.active : ""}`}
-                onClick={closeMobileMenu}
-              >
-                <i className="fas fa-users-cog"></i>
-                <span>Manage Users</span>
-              </Link>
-              <Link
-                href="/admin/activity"
-                className={`${styles.link} ${isActive("/admin/activity") ? styles.active : ""}`}
-                onClick={closeMobileMenu}
-              >
-                <i className="fas fa-history"></i>
-                <span>Activity Log</span>
-              </Link>
-            </>
+            <i className="fas fa-ellipsis" aria-hidden />
+            <span>More</span>
+            <i
+              className={`fas fa-chevron-down ${styles.chevron} ${showMore ? styles.chevronOpen : ""}`}
+              aria-hidden
+            />
+          </button>
+          {showMore && (
+            <div className={styles.moreGroup}>{moreItems.map(navLink)}</div>
           )}
         </nav>
 
-        <div className={styles.searchContainer}>
-          <input
-            type="text"
-            placeholder="Search conversations..."
-            className={styles.searchInput}
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-          />
-        </div>
-
-        {conversations.length > 0 && (
-          <div className={styles.conversations}>
-            <div className={styles.conversationsHeader}>Recent Chats</div>
-            <div className={styles.conversationsList}>
-              {conversations
-                .filter((conv) =>
-                  conv.title.toLowerCase().includes(searchQuery.toLowerCase()),
-                )
-                .map((conv) => (
-                  <Link
-                    key={conv.id}
-                    href={`/?conversation=${conv.id}`}
-                    className={`${styles.conversationItem} ${conv.id === currentConversationId ? styles.activeConversation : ""}`}
-                    title={conv.title}
-                    onClick={closeMobileMenu}
-                  >
-                    <div className={styles.conversationContent}>
-                      <div className={styles.conversationTitle}>
-                        {conv.title}
-                      </div>
-                      <div className={styles.conversationMeta}>
-                        {formatRelativeTime(conv.updatedAt)} ·{" "}
-                        {conv._count.messages} msgs
-                      </div>
-                    </div>
-                    <button
-                      className={styles.deleteButton}
-                      onClick={(e) => handleDeleteConversation(conv.id, e)}
-                      title="Delete conversation"
-                    >
-                      <i className="fas fa-trash"></i>
-                    </button>
-                  </Link>
-                ))}
-            </div>
+        <div className={styles.chats}>
+          <div className={styles.searchContainer}>
+            <i
+              className={`fas ${loading ? "fa-spinner fa-spin" : "fa-search"} ${styles.searchIcon}`}
+              aria-hidden
+            />
+            <input
+              type="search"
+              placeholder="Search chats"
+              aria-label="Search chats by title or message"
+              className={styles.searchInput}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+            />
           </div>
-        )}
+
+          <div className={styles.conversations}>
+            <div className={styles.conversationsHeader}>
+              {query ? "Matching chats" : "Recent chats"}
+            </div>
+            {conversations.length === 0 && !loading && (
+              <p className={styles.empty}>
+                {query ? "No chats match." : "No chats yet."}
+              </p>
+            )}
+            <div className={styles.conversationsList}>
+              {conversations.map((conv) => (
+                <Link
+                  key={conv.id}
+                  href={`/?conversation=${conv.id}`}
+                  className={`${styles.conversationItem} ${conv.id === currentConversationId ? styles.activeConversation : ""}`}
+                  title={conv.title}
+                  onClick={closeMobileMenu}
+                >
+                  <div className={styles.conversationContent}>
+                    <div className={styles.conversationTitle}>{conv.title}</div>
+                    <div className={styles.conversationMeta}>
+                      {formatRelativeTime(conv.updatedAt)} ·{" "}
+                      {conv._count.messages} msgs
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className={styles.deleteButton}
+                    onClick={(e) => handleDeleteConversation(conv.id, e)}
+                    title="Delete conversation"
+                    aria-label={`Delete ${conv.title}`}
+                  >
+                    <i className="fas fa-trash" aria-hidden />
+                  </button>
+                </Link>
+              ))}
+            </div>
+            {conversations.length >= take && (
+              <button
+                type="button"
+                className={styles.showMore}
+                onClick={() => setTake((t) => t + PAGE)}
+                disabled={loading}
+              >
+                {loading ? "Loading…" : "Show older chats"}
+              </button>
+            )}
+          </div>
+        </div>
 
         <div className={styles.footer}>
           <InstallAppButton />
           {user && (
-            <div className={styles.userSection}>
-              <div className={styles.userInfo}>
-                <i className="fas fa-user-circle"></i>
-                <div className={styles.userDetails}>
-                  <div className={styles.userName}>{user.name}</div>
-                  <div className={styles.userEmail}>{user.email}</div>
-                </div>
-              </div>
+            <div className={styles.userSection} title={user.email}>
+              <i className="fas fa-user-circle" aria-hidden />
+              <span className={styles.userName}>{user.name}</span>
               <button
+                type="button"
                 className={styles.logoutButton}
                 onClick={logout}
-                title="Logout"
+                title="Log out"
+                aria-label="Log out"
               >
-                <i className="fas fa-sign-out-alt"></i>
+                <i className="fas fa-sign-out-alt" aria-hidden />
               </button>
             </div>
           )}
-          <p>v0.1.0</p>
         </div>
       </aside>
     </>

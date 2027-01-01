@@ -1,66 +1,87 @@
 .sidebar {
   width: 250px;
-  height: 100vh;
+  height: 100dvh;
   background-color: var(--background);
   border-right: 1px solid #e5e5e5;
   display: flex;
   flex-direction: column;
-  padding: 1rem;
+  padding: 0.75rem;
   position: fixed;
   left: 0;
   top: 0;
+  /* Safety net for very short screens: the whole drawer scrolls. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sidebarHeader {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.75rem;
 }
 
 .logo {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  font-size: 1.5rem;
+  gap: 0.6rem;
+  font-size: 1.2rem;
   font-weight: bold;
-  margin-bottom: 2rem;
-  padding: 0.5rem;
+  padding: 0.25rem 0.5rem;
   color: var(--foreground);
+}
+
+.closeButton {
+  display: none;
+}
+
+.newChat {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0.6rem 0.75rem;
+  margin-bottom: 0.5rem;
+  border: 1px solid #d1d5db;
+  border-radius: 0.5rem;
+  color: var(--foreground);
+  font-weight: 500;
+  transition: background-color 0.2s;
+}
+
+.newChat:hover,
+.newChatActive {
+  background-color: #f3f4f6;
 }
 
 .nav {
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
-  /* Removed flex: 1 to reduce height */
-  margin-bottom: 1rem;
-}
-
-.searchContainer {
-  padding: 1rem 1rem 0 1rem;
+  gap: 0.125rem;
+  flex-shrink: 0;
   margin-bottom: 0.5rem;
-  border-top: 1px solid #e5e5e5;
-}
-
-.searchInput {
-  width: 100%;
-  padding: 0.5rem 0.75rem;
-  border-radius: 0.5rem;
-  border: 1px solid #e5e5e5;
-  background-color: #fff;
-  color: var(--foreground);
-  font-size: 0.875rem;
-  outline: none;
-  transition: all 0.2s;
-}
-
-.searchInput:focus {
-  border-color: #999;
-  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.05);
 }
 
 .link {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  padding: 0.75rem 1rem;
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  border: none;
   border-radius: 0.5rem;
+  background: none;
   color: #666;
+  font: inherit;
+  font-size: 0.925rem;
+  text-align: left;
+  cursor: pointer;
   transition: all 0.2s;
+}
+
+.link i {
+  width: 1.1rem;
+  text-align: center;
 }
 
 .link:hover {
@@ -74,40 +95,110 @@
   font-weight: 500;
 }
 
-.footer {
-  padding: 1rem;
+.moreToggle:disabled {
+  cursor: default;
+}
+
+.moreToggle:disabled:hover {
+  background: none;
+  color: #666;
+}
+
+.chevron {
+  margin-left: auto;
+  font-size: 0.7rem;
+  transition: transform 0.2s;
+}
+
+.chevronOpen {
+  transform: rotate(180deg);
+}
+
+.moreGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  margin-left: 0.75rem;
+  padding-left: 0.5rem;
+  border-left: 1px solid #e5e5e5;
+}
+
+/* Search + chat list take whatever height is left and scroll inside it. */
+.chats {
+  flex: 1;
+  min-height: 14rem;
+  display: flex;
+  flex-direction: column;
   border-top: 1px solid #e5e5e5;
+  padding-top: 0.75rem;
+}
+
+.searchContainer {
+  position: relative;
+  margin-bottom: 0.5rem;
+}
+
+.searchIcon {
+  position: absolute;
+  left: 0.7rem;
+  top: 50%;
+  transform: translateY(-50%);
   color: #999;
-  font-size: 0.875rem;
+  font-size: 0.8rem;
+  pointer-events: none;
+}
+
+.searchInput {
+  width: 100%;
+  padding: 0.5rem 0.75rem 0.5rem 2rem;
+  border-radius: 0.5rem;
+  border: 1px solid #e5e5e5;
+  background-color: #fff;
+  color: var(--foreground);
+  font-size: 16px; /* 16px stops iOS zooming in on focus */
+  outline: none;
+  transition: all 0.2s;
+}
+
+.searchInput:focus {
+  border-color: #999;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.05);
 }
 
 .conversations {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  margin-top: 0.5rem;
+  overscroll-behavior: contain;
 }
 
 .conversationsHeader {
-  font-size: 0.75rem;
+  font-size: 0.7rem;
   font-weight: 600;
   color: #999;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  padding: 0 1rem;
-  margin-bottom: 0.5rem;
+  padding: 0 0.75rem;
+  margin-bottom: 0.25rem;
+}
+
+.empty {
+  padding: 0.5rem 0.75rem;
+  color: #999;
+  font-size: 0.85rem;
 }
 
 .conversationsList {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
+  gap: 0.125rem;
 }
 
 .conversationItem {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0.75rem 1rem;
+  padding: 0.5rem 0.75rem;
   border-radius: 0.5rem;
   color: #666;
   text-decoration: none;
@@ -142,9 +233,9 @@
 }
 
 .conversationMeta {
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   color: #999;
-  margin-top: 0.25rem;
+  margin-top: 0.125rem;
 }
 
 .deleteButton {
@@ -163,12 +254,46 @@
   background-color: #fee2e2;
 }
 
+/* Touch screens have no hover: keep delete visible but quiet. */
+@media (hover: none) {
+  .deleteButton {
+    opacity: 0.45;
+  }
+}
+
+.showMore {
+  display: block;
+  width: 100%;
+  margin: 0.5rem 0;
+  padding: 0.5rem;
+  border: none;
+  border-radius: 0.5rem;
+  background: none;
+  color: #3b82f6;
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.showMore:hover {
+  background-color: #f3f4f6;
+}
+
+.footer {
+  flex-shrink: 0;
+  padding-top: 0.75rem;
+  border-top: 1px solid #e5e5e5;
+  color: #999;
+  font-size: 0.875rem;
+}
+
 @media (prefers-color-scheme: dark) {
   .sidebar {
     border-right-color: #333;
   }
 
-  .link {
+  .link,
+  .moreToggle:disabled:hover {
     color: #999;
   }
 
@@ -182,12 +307,20 @@
     color: #fff;
   }
 
-  .footer {
-    border-top-color: #333;
+  .newChat {
+    border-color: #374151;
   }
 
-  .searchContainer {
-    border-top-color: #333;
+  .newChat:hover,
+  .newChatActive,
+  .showMore:hover {
+    background-color: #1f2937;
+  }
+
+  .moreGroup,
+  .chats,
+  .footer {
+    border-color: #333;
   }
 
   .conversationItem:hover {
@@ -215,29 +348,11 @@
   }
 }
 
-/* Mobile Responsive Styles */
+/* Mobile: the sidebar is a drawer opened from the page header. */
 @media (max-width: 768px) {
-  /* Hamburger Menu Button - Now integrated into ChatHeader */
-  .hamburger {
-    display: none;
-  }
-
-  .hamburger:hover {
-    background-color: #2563eb;
-  }
-
-  .hamburger:active {
-    transform: scale(0.95);
-    background-color: #1d4ed8;
-  }
-
-  /* Backdrop Overlay */
   .backdrop {
     position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
+    inset: 0;
     background-color: rgba(0, 0, 0, 0.5);
     z-index: 1002;
     animation: fadeIn 0.2s ease-in-out;
@@ -253,28 +368,17 @@
     }
   }
 
-  /* Sidebar Drawer */
   .sidebar {
-    position: fixed;
-    left: -250px;
-    top: 0;
-    width: 250px;
-    height: 100vh;
+    left: -85vw;
+    width: min(85vw, 320px);
     z-index: 1003;
     transition: left 0.3s ease-in-out;
     box-shadow: 2px 0 8px rgba(0, 0, 0, 0.15);
+    padding-bottom: calc(0.75rem + env(safe-area-inset-bottom));
   }
 
   .sidebar.open {
     left: 0;
-  }
-
-  /* Sidebar Header with Close Button */
-  .sidebarHeader {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 2rem;
   }
 
   .closeButton {
@@ -296,77 +400,38 @@
     color: var(--foreground);
   }
 
-  .closeButton:active {
-    transform: scale(0.95);
+  .link,
+  .conversationItem {
+    padding-top: 0.6rem;
+    padding-bottom: 0.6rem;
   }
 }
 
-/* Desktop: Hide mobile-only elements */
 @media (min-width: 769px) {
-  .hamburger {
-    display: none;
-  }
-
   .backdrop {
     display: none;
   }
-
-  .sidebarHeader {
-    display: block;
-  }
-
-  .closeButton {
-    display: none;
-  }
-
-  .logo {
-    margin-bottom: 2rem;
-  }
 }
 
-/* User Section Styles */
+/* User section */
 .userSection {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 0.75rem;
-  background-color: #f9fafb;
-  border-radius: 0.5rem;
-  margin-bottom: 1rem;
+  gap: 0.6rem;
+  padding: 0.25rem 0.25rem 0.25rem 0.5rem;
 }
 
-.userInfo {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  flex: 1;
-  min-width: 0;
-}
-
-.userInfo i {
-  font-size: 1.75rem;
+.userSection > i {
+  font-size: 1.4rem;
   color: #6b7280;
-}
-
-.userDetails {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  flex: 1;
 }
 
 .userName {
+  flex: 1;
+  min-width: 0;
   font-weight: 600;
   color: #111827;
   font-size: 0.875rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.userEmail {
-  font-size: 0.75rem;
-  color: #6b7280;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -380,7 +445,7 @@
   padding: 0.5rem;
   border-radius: 0.375rem;
   transition: all 0.2s;
-  font-size: 1.125rem;
+  font-size: 1.05rem;
 }
 
 .logoutButton:hover {
@@ -389,20 +454,12 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  .userSection {
-    background-color: #1f2937;
-  }
-
-  .userInfo i {
+  .userSection > i {
     color: #9ca3af;
   }
 
   .userName {
     color: #f9fafb;
-  }
-
-  .userEmail {
-    color: #9ca3af;
   }
 
   .logoutButton {
