@@ -1,19 +1,23 @@
 import type { MetadataRoute } from "next";
 
-export default function manifest(): MetadataRoute.Manifest {
+/** The web app manifest, served by app/manifest.webmanifest/route.ts. */
+export function pwaManifest(): MetadataRoute.Manifest {
   return {
     name: "RobRAG",
     short_name: "RobRAG",
     description: "Household assistant and document library",
+    id: "/",
     start_url: "/",
+    scope: "/",
     display: "standalone",
     background_color: "#ffffff",
     theme_color: "#4a5568",
     icons: [
       { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
       { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
+      // Padded so round and squircle launcher shapes don't clip the robot
       {
-        src: "/icon-512.png",
+        src: "/icon-maskable-512.png",
         sizes: "512x512",
         type: "image/png",
         purpose: "maskable",
