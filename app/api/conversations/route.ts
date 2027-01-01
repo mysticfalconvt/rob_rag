@@ -6,11 +6,31 @@ export async function GET(req: NextRequest) {
   try {
     const session = await requireAuth(req);
 
-    // Only return conversations for the current user
+    // Only the current user's conversations. ?q= searches titles and message
+    // text; ?take= pages (the sidebar's "Show more").
+    const q = req.nextUrl.searchParams.get("q")?.trim().slice(0, 200) ?? "";
+    const take = Math.min(
+      Math.max(Number(req.nextUrl.searchParams.get("take")) || 30, 1),
+      200,
+    );
     const conversations = await prisma.conversation.findMany({
-      where: { userId: session.user.id },
+      where: {
+        userId: session.user.id,
+        ...(q && {
+          OR: [
+            { title: { contains: q, mode: "insensitive" as const } },
+            {
+              messages: {
+                some: {
+                  content: { contains: q, mode: "insensitive" as const },
+                },
+              },
+            },
+          ],
+        }),
+      },
       orderBy: { updatedAt: "desc" },
-      take: 20,
+      take,
       include: {
         _count: {
           select: { messages: true },
