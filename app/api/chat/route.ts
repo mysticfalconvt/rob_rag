@@ -1,10 +1,37 @@
+import { randomUUID } from "node:crypto";
 import { type NextRequest, NextResponse } from "next/server";
+import { endRun, RunStoppedError, startRun } from "@/lib/agent/activeRuns";
 import { runAgent } from "@/lib/agent/runAgent";
 import { initializeApp, initializeMatrix } from "@/lib/init";
 import prisma from "@/lib/prisma";
+import { sendPushToUser } from "@/lib/push";
 import { requireAuth } from "@/lib/session";
 
 export const maxDuration = 300;
+
+/** Answers quicker than this were almost certainly watched as they came in */
+const NOTIFY_AFTER_MS = 15_000;
+
+/**
+ * "Answer ready" push for longer answers. The service worker only shows it
+ * when no RobRAG window is in view, so it doesn't pop up over the answer.
+ */
+function notifyAnswerReady(
+  userId: string,
+  conversationId: string | null,
+  startedAt: number,
+) {
+  if (Date.now() - startedAt < NOTIFY_AFTER_MS) return;
+  const url = conversationId
+    ? `/?conversation=${encodeURIComponent(conversationId)}`
+    : "/";
+  sendPushToUser(userId, {
+    title: "Answer ready",
+    body: "RobRAG finished answering your question.",
+    url,
+    tag: conversationId ? `answer-${conversationId}` : "answer",
+  }).catch((error) => console.error("[Chat API] push failed:", error));
+}
 
 /**
  * Web chat endpoint. This is now a thin adapter around the single `runAgent`
@@ -68,11 +95,29 @@ export async function POST(req: NextRequest) {
     //   {"type":"sources","sources":[...],"conversationId":"..."}  — final trailer
     // JSON.stringify escapes newlines inside values, so line-splitting is safe.
     const encoder = new TextEncoder();
-    const send = (controller: ReadableStreamDefaultController, obj: unknown) =>
-      controller.enqueue(encoder.encode(`${JSON.stringify(obj)}\n`));
+    const runId = randomUUID();
+    const run = startRun(runId, userId);
+    // The browser can go away mid-answer (phone locked, app in the
+    // background). Writing to the closed stream used to throw and kill the
+    // run; now the answer finishes, is saved, and the user gets notified.
+    let clientGone = false;
+    let streamController: ReadableStreamDefaultController | null = null;
+    const send = (obj: unknown) => {
+      if (clientGone || !streamController) return;
+      try {
+        streamController.enqueue(encoder.encode(`${JSON.stringify(obj)}\n`));
+      } catch {
+        clientGone = true;
+      }
+    };
+    const checkStopped = () => {
+      if (run.stopped) throw new RunStoppedError();
+    };
 
     const byteStream = new ReadableStream({
       async start(controller) {
+        streamController = controller;
+        send({ type: "run", runId });
         try {
           const result = await runAgent({
             messages: runMessages,
@@ -86,26 +131,51 @@ export async function POST(req: NextRequest) {
             webIntent,
             dataMode:
               dataMode === "always" || dataMode === "never" ? dataMode : "auto",
-            onToken: (value) => send(controller, { type: "token", value }),
-            onEvent: (event) => send(controller, event),
+            onConversation: (id) => {
+              run.conversationId = id;
+              send({ type: "conversation", conversationId: id });
+            },
+            onToken: (value) => {
+              checkStopped();
+              send({ type: "token", value });
+            },
+            onEvent: (event) => {
+              checkStopped();
+              send(event);
+            },
           });
 
           // Memory/skill saves the agent proposed: the user approves them
           // on the save card (nothing is written until then).
           for (const draft of result.saveProposals) {
-            send(controller, { type: "save_proposal", draft });
+            send({ type: "save_proposal", draft });
           }
-          send(controller, {
+          endRun(runId); // done before the page reloads the conversation
+          send({
             type: "sources",
             sources: result.sources,
             conversationId: result.conversationId,
             route: result.route ?? null,
           });
-          controller.close();
+          notifyAnswerReady(userId, result.conversationId, run.startedAt);
         } catch (error) {
-          console.error("[Chat API] runAgent error:", error);
-          controller.error(error);
+          if (!(error instanceof RunStoppedError)) {
+            console.error("[Chat API] runAgent error:", error);
+            send({ type: "error", message: "Something went wrong" });
+          }
+        } finally {
+          endRun(runId);
+          if (!clientGone) {
+            try {
+              controller.close();
+            } catch {
+              // already closed
+            }
+          }
         }
+      },
+      cancel() {
+        clientGone = true;
       },
     });
 

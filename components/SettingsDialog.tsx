@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useEffect } from "react";
+import { useEffect, useRef } from "react";
+import NotificationsSetting from "@/components/NotificationsSetting";
 import styles from "./SettingsDialog.module.css";
 
 interface GoodreadsUser {
@@ -122,6 +123,14 @@ export default function SettingsDialog({
                 </button>
               ))}
             </div>
+          </div>
+          <div className={styles.section}>
+            <h3>Notifications</h3>
+            <p className={styles.description}>
+              Get a notification on this device when a long answer is ready, so
+              you can leave the app while it works.
+            </p>
+            <NotificationsSetting />
           </div>
           <div className={styles.section}>
             <h3>Source Filters</h3>

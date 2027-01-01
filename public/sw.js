@@ -1,8 +1,10 @@
-// RobRAG service worker. Its only job is the Android share target: files
-// (or a link, saved as a web page) shared from another app arrive as a POST
-// to /share-target, get parked in the Cache API, and the documents page
-// uploads them with the normal authenticated fetch. No other requests are
-// intercepted or cached.
+// RobRAG service worker. Two jobs:
+// 1. The Android share target: files (or a link, saved as a web page) shared
+//    from another app arrive as a POST to /share-target, get parked in the
+//    Cache API, and the documents page uploads them with the normal
+//    authenticated fetch. No other requests are intercepted or cached.
+// 2. Push notifications ("answer ready"), shown only when no RobRAG window
+//    is in view, opening the conversation when tapped.
 const SHARE_CACHE = "robrag-share";
 const SHARE_PREFIX = "/__shared/";
 
@@ -67,4 +69,61 @@ self.addEventListener("fetch", (event) => {
   ) {
     event.respondWith(handleShare(event.request));
   }
+});
+
+self.addEventListener("push", (event) => {
+  let data = {};
+  try {
+    data = event.data ? event.data.json() : {};
+  } catch {
+    data = { title: "RobRAG", body: event.data ? event.data.text() : "" };
+  }
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({
+        type: "window",
+        includeUncontrolled: true,
+      });
+      // Looking at the app already: the answer is on screen
+      const watching = windows.some(
+        (w) => w.visibilityState === "visible" && w.focused,
+      );
+      if (watching && !data.always) return;
+      await self.registration.showNotification(data.title || "RobRAG", {
+        body: data.body || "",
+        tag: data.tag || undefined,
+        icon: "/icon-192.png",
+        badge: "/icon-192.png",
+        data: { url: data.url || "/" },
+      });
+    })(),
+  );
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const target = new URL(
+    (event.notification.data && event.notification.data.url) || "/",
+    self.location.origin,
+  );
+  if (target.origin !== self.location.origin) return;
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({
+        type: "window",
+        includeUncontrolled: true,
+      });
+      const existing = windows.find(
+        (w) => new URL(w.url).origin === self.location.origin,
+      );
+      if (existing) {
+        await existing.focus();
+        if ("navigate" in existing) {
+          await existing.navigate(target.href).catch(() => {});
+        }
+        return;
+      }
+      await self.clients.openWindow(target.href);
+    })(),
+  );
 });

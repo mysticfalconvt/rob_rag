@@ -14,6 +14,7 @@ import type { SummaryCache } from "../contextWindow";
 import { manageContext } from "../contextWindow";
 import { getHouseholdContext, getHouseholdNames } from "../documents/household";
 import { isDocumentScope, resolveDocumentScope } from "../documents/scope";
+import { getHomeLocation, homeLocationLine } from "../homeLocation";
 import { LLMRequestTracker } from "../llmTracking";
 import { scheduleMemoryExtraction } from "../memory/extract";
 import { buildMemorySection } from "../memory/store";
@@ -93,6 +94,7 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
     allowedCapabilities,
     onToken,
     onEvent,
+    onConversation,
   } = input;
 
   // Per-user capability gating. null => unrestricted (default).
@@ -148,6 +150,7 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
     firstMessageText: query,
   });
   const userMessage = await saveUserMessage(convId, query, lastAuthor);
+  onConversation?.(convId);
 
   // 2b. What this message needs: general knowledge, the web, the family's
   // own data, or both (lib/agent/router.ts). Scheduled runs keep everything.
@@ -306,6 +309,7 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
   const userContextString = [
     buildUserContext(userProfile.userName, userProfile.userBio),
     await getHouseholdContext(userId),
+    homeLocationLine(await getHomeLocation()),
   ]
     .filter(Boolean)
     .join("\n");
@@ -465,11 +469,17 @@ async function runAgentAsViewer(input: RunAgentInput): Promise<RunAgentResult> {
     finalText = result.finalText;
     toolTrace = result.toolTrace;
   } catch (error) {
-    console.error("[runAgent] tool loop error:", error);
-    // Persist whatever we streamed before failing.
-    await updateAssistantMessage(assistantMessage.id, fullResponse).catch(
-      () => {},
-    );
+    const stopped = error instanceof Error && error.name === "RunStoppedError";
+    if (!stopped) console.error("[runAgent] tool loop error:", error);
+    // Persist whatever we streamed before failing, with a note, so a page
+    // that reconnects later shows what happened instead of a blank reply.
+    const note = stopped
+      ? "_⏹ Stopped by user._"
+      : "_⚠️ Something went wrong while answering. Try asking again._";
+    await updateAssistantMessage(
+      assistantMessage.id,
+      fullResponse.trim() ? `${fullResponse}\n\n${note}` : note,
+    ).catch(() => {});
     await tracker.save().catch(() => {});
     throw error;
   }

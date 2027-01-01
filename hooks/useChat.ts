@@ -49,24 +49,113 @@ export function useChat(
     null,
   );
 
+  // The answer in flight: its run (for Stop) and conversation (to find the
+  // saved answer again if the connection drops)
+  const runIdRef = useRef<string | null>(null);
+  const runConversationRef = useRef<string | null>(null);
+  // Bumped to cancel any wait-for-answer loop (conversation switched)
+  const waitTokenRef = useRef(0);
+
+  const fetchMessages = async (id: string): Promise<Message[] | null> => {
+    const res = await fetch(`/api/conversations/${id}`);
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data.messages.map((msg: any) => ({
+      role: msg.role,
+      content: msg.content,
+      sources: msg.sources ? JSON.parse(msg.sources) : undefined,
+      route: msg.route ?? null,
+    }));
+  };
+
+  const answerRunning = async (id: string): Promise<boolean> => {
+    try {
+      const res = await fetch(
+        `/api/chat/status?conversationId=${encodeURIComponent(id)}`,
+      );
+      if (!res.ok) return false;
+      const data = await res.json();
+      if (data.runId) runIdRef.current = data.runId; // lets Stop reach it
+      return Boolean(data.running);
+    } catch {
+      return true; // offline for a moment: keep waiting
+    }
+  };
+
+  /**
+   * The server keeps writing an answer after the page loses its connection
+   * (phone locked, app in the background) and saves it. Show what's saved so
+   * far and check back until it's done.
+   */
+  const waitForAnswer = async (id: string, isNew: boolean) => {
+    const token = ++waitTokenRef.current;
+    setIsLoading(true);
+    const stillWorking: ActivityStep = {
+      label: "Still working on it. You can leave; the answer will be saved.",
+      status: "running",
+    };
+    try {
+      while (token === waitTokenRef.current) {
+        const running = await answerRunning(id);
+        const saved = await fetchMessages(id).catch(() => null);
+        if (token !== waitTokenRef.current) return;
+        if (saved) {
+          if (running) {
+            const last = saved[saved.length - 1];
+            if (last?.role === "assistant") {
+              saved[saved.length - 1] = { ...last, steps: [stillWorking] };
+            } else {
+              saved.push({
+                role: "assistant",
+                content: "",
+                steps: [stillWorking],
+              });
+            }
+          }
+          setMessages(saved);
+        }
+        if (!running) break;
+        // Check again soon, or right away when the page comes back into view
+        await new Promise<void>((resolve) => {
+          const done = () => {
+            clearTimeout(timer);
+            document.removeEventListener("visibilitychange", onVisible);
+            resolve();
+          };
+          const onVisible = () => {
+            if (document.visibilityState === "visible") done();
+          };
+          const timer = setTimeout(done, 4000);
+          document.addEventListener("visibilitychange", onVisible);
+        });
+      }
+      if (token === waitTokenRef.current && isNew) {
+        setCurrentConversationId(id);
+        const params = new URLSearchParams();
+        params.set("conversation", id);
+        if (documentPath) params.set("document", documentPath);
+        router.push(`/?${params.toString()}`);
+      }
+    } finally {
+      if (token === waitTokenRef.current) setIsLoading(false);
+    }
+  };
+
   useEffect(() => {
+    // Stop waiting on the previous conversation
+    waitTokenRef.current++;
+    if (!readerRef.current) setIsLoading(false);
     const loadConversation = async () => {
       if (conversationId) {
         try {
-          const res = await fetch(`/api/conversations/${conversationId}`);
-          if (res.ok) {
-            const data = await res.json();
-            const loadedMessages = data.messages.map((msg: any) => {
-              const sources = msg.sources ? JSON.parse(msg.sources) : undefined;
-              return {
-                role: msg.role,
-                content: msg.content,
-                sources,
-                route: msg.route ?? null,
-              };
-            });
+          const loadedMessages = await fetchMessages(conversationId);
+          if (loadedMessages) {
             setMessages(loadedMessages);
             setCurrentConversationId(conversationId);
+            // Reopened while an answer is still being written
+            if (!readerRef.current && (await answerRunning(conversationId))) {
+              waitForAnswer(conversationId, false);
+            }
           }
         } catch (error) {
           console.error("Failed to load conversation:", error);
@@ -78,6 +167,7 @@ export function useChat(
     };
 
     loadConversation();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversationId]);
 
   const sendMessage = async (
@@ -98,6 +188,10 @@ export function useChat(
 
     const abortController = new AbortController();
     setAbortController(abortController);
+    runIdRef.current = null;
+    runConversationRef.current = currentConversationId;
+    let finished = false;
+    let failed = false;
 
     const userMessage: Message = { role: "user", content: input };
     setMessages((prev) => [...prev, userMessage]);
@@ -204,9 +298,21 @@ export function useChat(
             });
           }
           patchLast({ steps });
+        } else if (ev.type === "run") {
+          runIdRef.current = ev.runId ?? null;
+        } else if (ev.type === "conversation") {
+          runConversationRef.current = ev.conversationId ?? null;
+        } else if (ev.type === "error") {
+          failed = true;
+          markRunningDone();
+          content = content.trim()
+            ? `${content}\n\n_⚠️ Something went wrong while answering._`
+            : "Sorry, something went wrong.";
+          patchLast({ content, steps });
         } else if (ev.type === "save_proposal" && ev.draft) {
           setSaveProposal(ev.draft as SaveProposalDraft);
         } else if (ev.type === "sources") {
+          finished = true;
           markRunningDone();
           patchLast({ sources: ev.sources, steps, route: ev.route ?? null });
           if (ev.conversationId && !currentConversationId) {
@@ -245,6 +351,12 @@ export function useChat(
         buffer += decoder.decode(value, { stream: true });
         drain(false);
       }
+      // The stream ended early (a proxy or the network cut it): the server
+      // is still writing the answer, so pick it up from the conversation
+      if (!finished && !failed && runConversationRef.current) {
+        readerRef.current = null;
+        await waitForAnswer(runConversationRef.current, !currentConversationId);
+      }
     } catch (error: any) {
       if (error.name === "AbortError") {
         // Request was cancelled — keep the assistant bubble but mark it stopped
@@ -268,6 +380,11 @@ export function useChat(
           }
           return next;
         });
+      } else if (runConversationRef.current) {
+        // Connection lost (phone locked, app in the background). The answer
+        // keeps going on the server; wait for it instead of failing.
+        readerRef.current = null;
+        await waitForAnswer(runConversationRef.current, !currentConversationId);
       } else {
         console.error("Error:", error);
         setMessages((prev) => [
@@ -283,6 +400,16 @@ export function useChat(
   };
 
   const cancelRequest = () => {
+    // Closing the connection no longer stops the answer, so ask explicitly
+    if (runIdRef.current) {
+      fetch("/api/chat/stop", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ runId: runIdRef.current }),
+      }).catch(() => {});
+      runIdRef.current = null;
+    }
+    waitTokenRef.current++; // stop waiting for a dropped answer too
     if (abortControllerRef) {
       abortControllerRef.abort();
       setAbortController(null);

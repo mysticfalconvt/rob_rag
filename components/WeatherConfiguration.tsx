@@ -31,7 +31,7 @@ export default function WeatherConfiguration({
   return (
     <Card title="Weather Configuration">
       <div className={styles.formGroup}>
-        <label htmlFor="weatherDefaultLocation">Default location</label>
+        <label htmlFor="weatherDefaultLocation">Home location</label>
         <input
           id="weatherDefaultLocation"
           type="text"
@@ -42,8 +42,9 @@ export default function WeatherConfiguration({
           disabled={isSaving}
         />
         <small className={styles.helpText}>
-          Used when a weather question doesn't name a city. Leave blank to
-          always require one. Powered by Open-Meteo — no API key needed.
+          City or ZIP. Used for weather and for local questions in chat ("open
+          today", "near me") that don't name a place. Weather is powered by
+          Open-Meteo, no API key needed.
         </small>
       </div>
 

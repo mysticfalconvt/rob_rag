@@ -5,6 +5,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import ChatHeader from "@/components/ChatHeader";
 import ChatInput from "@/components/ChatInput";
 import ChatMessage from "@/components/ChatMessage";
+import { NotifyWhenReadyPrompt } from "@/components/NotificationsSetting";
 import SavePromptCard, { type TriageDraft } from "@/components/SavePromptCard";
 import SourceFilterBar from "@/components/SourceFilterBar";
 import Toast from "@/components/Toast";
@@ -324,6 +325,7 @@ function ChatPageContent() {
             </div>
           </div>
         )}
+        <NotifyWhenReadyPrompt active={isLoading} />
         {savePrompt && (
           <SavePromptCard
             draft={savePrompt}
