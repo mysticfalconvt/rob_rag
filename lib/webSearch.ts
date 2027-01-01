@@ -118,7 +118,31 @@ async function getPerplexicaProviders(): Promise<{ chat?: PerplexicaModelRef; em
 
 // --- SearXNG ---
 
+/**
+ * Search SearXNG. Local models love exact-phrase quotes and site: filters,
+ * which often find nothing ("Farmyard Store" "Derby" "8:00"); when they do,
+ * retry once with the words alone instead of handing back an empty result.
+ */
 export async function searchSearXNG(query: string, options: WebSearchOptions = {}): Promise<WebSearchResponse> {
+  const first = await searchSearXNGOnce(query, options);
+  if (first.results.length > 0) return first;
+  const loose = loosenQuery(query);
+  if (!loose || loose === query.trim()) return first;
+  console.log(`[WebSearch] No results; retrying without quotes/site: "${loose.substring(0, 50)}"`);
+  return searchSearXNGOnce(loose, options);
+}
+
+/** The query without quotes, site:/intitle: filters and boolean operators. */
+export function loosenQuery(query: string): string {
+  return query
+    .replace(/\b(site|intitle|inurl|filetype):\S+/gi, " ")
+    .replace(/["“”]/g, " ")
+    .replace(/\s+(AND|OR)\s+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function searchSearXNGOnce(query: string, options: WebSearchOptions): Promise<WebSearchResponse> {
   const baseUrl = getSearXNGUrl();
   if (!baseUrl) {
     console.warn("[WebSearch] SearXNG not configured");

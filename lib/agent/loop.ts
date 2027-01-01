@@ -18,6 +18,10 @@ import type { AgentEvent, AgentToolConfigurable } from "./types";
  */
 const MAX_ITERATIONS = 6;
 
+/** Told to the model before its tool-less final turn. */
+const LAST_ROUND_NOTE =
+  "No more tools are available. Write your answer to the user now, in plain prose, from what you've found. If something couldn't be confirmed (hours, prices, dates), say so and suggest how to check.";
+
 /**
  * Longest tool result handed back to the model. Every character is re-read on
  * each later step, and the local model slows down sharply past a few thousand
@@ -179,31 +183,41 @@ export async function runToolLoop(args: {
       tools.length > 0 && !isLastAllowed ? model.bindTools(tools) : model;
 
     const turnStart = Date.now();
-    const stream = await bound.stream(convo);
-
-    let gathered: AIMessageChunk | undefined;
-    let isToolTurn = false;
-    let streamedText = "";
-
-    for await (const chunk of stream) {
-      gathered = gathered !== undefined ? gathered.concat(chunk) : chunk;
-
-      if (chunk.tool_call_chunks && chunk.tool_call_chunks.length > 0) {
-        isToolTurn = true;
-      }
-
-      const delta = typeof chunk.content === "string" ? chunk.content : "";
-      if (delta && !isToolTurn) {
-        streamedText += delta;
-        if (onToken) await onToken(delta);
-      }
-    }
-
+    const turn = await streamTurn(bound, convo, onToken);
+    const gathered = turn.gathered;
+    const streamedText = turn.visibleText;
     if (!gathered) break;
 
-    const toolCalls = gathered.tool_calls ?? [];
-    const contentText =
-      typeof gathered.content === "string" ? gathered.content : streamedText;
+    let toolCalls = gathered.tool_calls ?? [];
+    const contentText = turn.raw
+      ? streamedText
+      : typeof gathered.content === "string"
+        ? gathered.content
+        : streamedText;
+
+    // Tool calls that came through as text ([TOOL_CALLS]…): run them as real
+    // calls while tools are available; otherwise ask for a plain answer.
+    if (turn.raw && toolCalls.length === 0) {
+      const parsed =
+        tools.length > 0 && !isLastAllowed
+          ? parseRawToolCalls(turn.allText)
+          : [];
+      if (parsed.length > 0) {
+        toolCalls = parsed;
+      } else if (!isLastAllowed) {
+        convo.push(new AIMessage(streamedText || "(tried to call a tool)"));
+        convo.push(
+          new HumanMessage(
+            "(System note: that tool call couldn't be used. Call the tool properly, or answer the user directly in plain prose.)",
+          ),
+        );
+        continue;
+      } else {
+        // Out of tool rounds: the safety net below asks for prose
+        convo.push(new AIMessage(streamedText || "(tried to call a tool)"));
+        break;
+      }
+    }
 
     // Track this model turn.
     await tracker.trackCall(
@@ -275,7 +289,10 @@ export async function runToolLoop(args: {
     // calls (in parallel — they're independent lookups) and feed the results
     // back as ToolMessages, in the order the model asked for them.
     convo.push(
-      new AIMessage({ content: gathered.content ?? "", tool_calls: toolCalls }),
+      new AIMessage({
+        content: turn.raw ? streamedText : (gathered.content ?? ""),
+        tool_calls: toolCalls,
+      }),
     );
 
     const callable =
@@ -303,20 +320,186 @@ export async function runToolLoop(args: {
       convo.push(r.message);
       toolTrace.push(r.trace);
     }
+    // Next turn has no tools: say so, or the model keeps trying to call them
+    // (and some write the calls out as text)
+    if (iteration + 1 === MAX_ITERATIONS - 1) {
+      const last = results[results.length - 1]?.message;
+      if (last) {
+        convo[convo.length - 1] = new ToolMessage({
+          content: `${typeof last.content === "string" ? last.content : JSON.stringify(last.content)}\n\n${LAST_ROUND_NOTE}`,
+          tool_call_id: last.tool_call_id,
+          name: last.name,
+        });
+      }
+    }
   }
 
   // Safety net: exhausted iterations without a final answer. Force one plain,
   // tool-less streamed turn so the user still gets a response.
-  const finalStream = await model.stream(convo);
-  let tail = "";
-  for await (const chunk of finalStream) {
-    const delta = typeof chunk.content === "string" ? chunk.content : "";
-    if (delta) {
-      tail += delta;
-      if (onToken) await onToken(delta);
-    }
+  convo.push(new HumanMessage(`(System note: ${LAST_ROUND_NOTE})`));
+  const final = await streamTurn(model, convo, onToken);
+  let tail = final.visibleText;
+  if (!tail.trim()) {
+    tail =
+      "Sorry, I ran out of steps before I could finish looking that up. Try asking again, maybe a little more specifically.";
+    if (onToken) await onToken(tail);
   }
   return { finalText: tail, toolTrace };
+}
+
+/**
+ * Mistral-family models mark tool calls with [TOOL_CALLS]. When the server
+ * doesn't turn that into a structured call (or no tools are bound), the
+ * marker and arguments arrive as plain text. Never show that to the user.
+ */
+const RAW_TOOL_MARK = "[TOOL_CALLS]";
+
+/** Longest end of `text` that could be the start of the marker. */
+function partialMarkTail(text: string): number {
+  for (let n = Math.min(text.length, RAW_TOOL_MARK.length - 1); n > 0; n--) {
+    if (RAW_TOOL_MARK.startsWith(text.slice(-n))) return n;
+  }
+  return 0;
+}
+
+/** The balanced JSON value ({…} or […]) starting at `start`, if any. */
+function jsonAt(
+  text: string,
+  start: number,
+): { value: unknown; end: number } | null {
+  const open = text[start];
+  if (open !== "{" && open !== "[") return null;
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (ch === "\\") i++;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{" || ch === "[") depth++;
+    else if (ch === "}" || ch === "]") {
+      depth--;
+      if (depth === 0) {
+        try {
+          return { value: JSON.parse(text.slice(start, i + 1)), end: i + 1 };
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+  return null; // cut off mid-arguments
+}
+
+/**
+ * Tool calls written as text: `[TOOL_CALLS]name[ARGS]{…}` (newer Mistral
+ * templates) or `[TOOL_CALLS][{"name":…,"arguments":{…}}]` (older ones).
+ */
+export function parseRawToolCalls(
+  text: string,
+): {
+  name: string;
+  args: Record<string, unknown>;
+  id: string;
+  type: "tool_call";
+}[] {
+  const calls: {
+    name: string;
+    args: Record<string, unknown>;
+    id: string;
+    type: "tool_call";
+  }[] = [];
+  const push = (name: unknown, args: unknown) => {
+    if (typeof name !== "string" || !/^[\w.-]{1,64}$/.test(name)) return;
+    const a = typeof args === "string" ? safeJson(args) : args;
+    calls.push({
+      name,
+      args:
+        a && typeof a === "object" && !Array.isArray(a)
+          ? (a as Record<string, unknown>)
+          : {},
+      id: `raw_${Date.now().toString(36)}_${calls.length}`,
+      type: "tool_call",
+    });
+  };
+  let at = text.indexOf(RAW_TOOL_MARK);
+  while (at !== -1) {
+    let i = at + RAW_TOOL_MARK.length;
+    while (text[i] === " " || text[i] === "\n") i++;
+    if (text[i] === "[") {
+      const list = jsonAt(text, i);
+      if (list && Array.isArray(list.value)) {
+        for (const c of list.value) push(c?.name, c?.arguments ?? c?.args);
+      }
+    } else {
+      const m = /^([\w.-]+)\s*\[ARGS\]\s*/.exec(text.slice(i));
+      if (m) {
+        const json = jsonAt(text, i + m[0].length);
+        if (json) push(m[1], json.value);
+      }
+    }
+    at = text.indexOf(RAW_TOOL_MARK, at + RAW_TOOL_MARK.length);
+  }
+  return calls;
+}
+
+function safeJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Stream one model turn: answer text goes to the user live, but anything
+ * from a raw [TOOL_CALLS] marker on is held back.
+ */
+export async function streamTurn(
+  bound: {
+    stream: (m: BaseMessage[]) => Promise<AsyncIterable<AIMessageChunk>>;
+  },
+  convo: BaseMessage[],
+  onToken?: (token: string) => void | Promise<void>,
+) {
+  const stream = await bound.stream(convo);
+  let gathered: AIMessageChunk | undefined;
+  let isToolTurn = false;
+  let allText = "";
+  let visibleText = "";
+  let held = "";
+  let raw = false;
+  const emit = async (text: string) => {
+    if (!text) return;
+    visibleText += text;
+    if (onToken) await onToken(text);
+  };
+  for await (const chunk of stream) {
+    gathered = gathered !== undefined ? gathered.concat(chunk) : chunk;
+    if (chunk.tool_call_chunks && chunk.tool_call_chunks.length > 0) {
+      isToolTurn = true;
+    }
+    const delta = typeof chunk.content === "string" ? chunk.content : "";
+    if (!delta || isToolTurn) continue;
+    allText += delta;
+    if (raw) continue;
+    const pending = held + delta;
+    const mark = pending.indexOf(RAW_TOOL_MARK);
+    if (mark !== -1) {
+      await emit(pending.slice(0, mark));
+      held = "";
+      raw = true;
+      continue;
+    }
+    const keep = partialMarkTail(pending);
+    held = keep ? pending.slice(-keep) : "";
+    await emit(keep ? pending.slice(0, -keep) : pending);
+  }
+  if (!raw && held) await emit(held);
+  return { gathered, isToolTurn, allText, visibleText, raw };
 }
 
 /** Execute one tool call; never throws (failures become a ToolMessage). */
